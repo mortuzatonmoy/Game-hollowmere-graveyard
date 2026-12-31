@@ -12,8 +12,18 @@ A third-person horror walking simulator in one HTML file, built with Three.js r1
 | Shift | Run (uses stamina) |
 | Mouse | Look and aim the flashlight |
 | F | Flashlight on / off |
+| M | Sound on / off |
 | Esc | Pause |
 
-## Adding sounds
+## Who is out there
 
-The game is silent for now. The empty functions at the top of the script in `index.html` (`playFootstep`, `startAmbientNight`, `playFigureVanish` and others) are already called at the right moments. Put your audio files in a folder such as `sounds/` and fill those functions in; an example is in the comment above them.
+- **Skeletons** lean on their stones and turn their heads as you pass; hands push up through fresh graves.
+- **The jinn** follows at a distance and dissolves in the light.
+- **Ghosts** under white cloth drift through the fog.
+- **The pond**, down a side path near the gate: watch the middle of the water.
+- **In the trees:** if you see a pair of feet, point the light up.
+- **The statue** only moves while you are not looking at it.
+
+## Sound
+
+All sound is made in code, so there are no audio files. To use your own recordings, replace the body of any `play…` function at the top of the script in `index.html`.

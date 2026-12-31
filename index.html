@@ -8,10 +8,9 @@
   *{box-sizing:border-box}
   html,body{margin:0;height:100%;overflow:hidden;background:#04070d;color:#cfd3d6;font-family:Georgia,'Times New Roman',serif}
   canvas{display:block;position:fixed;inset:0}
-  .vignette{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 45%,rgba(0,0,0,.62) 100%)}
   #hud{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity 1.2s}
   body.playing #hud{opacity:1}
-  #dot{position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;border-radius:50%;background:rgba(230,225,205,.45)}
+  #dot{position:absolute;left:0;top:0;width:4px;height:4px;margin:-2px;border-radius:50%;background:rgba(230,225,205,.45)}
   #stamina{position:absolute;left:50%;bottom:36px;width:190px;height:3px;margin-left:-95px;background:rgba(255,255,255,.12);opacity:0;transition:opacity .5s}
   #stamina.show{opacity:1}
   #stamina i{display:block;height:100%;width:100%;background:#cfc7ae;transform-origin:left}
@@ -30,57 +29,103 @@
 </style>
 </head>
 <body>
-<div class="vignette"></div>
 <div id="hud"><div id="dot"></div><div id="stamina"><i></i></div></div>
 <div id="menu">
   <h1>Hollowmere</h1>
-  <p id="blurb">The gate was chained when you arrived. Follow the dirt path to the caretaker's shed. Someone has left the lantern burning.</p>
+  <p id="blurb">The gate was chained when you arrived. Follow the dirt path to the caretaker's shed. Someone has left the lantern burning. Headphones help.</p>
   <button id="start" disabled>Loading…</button>
   <div id="keys">
     <span><b>W A S D</b>walk</span><span><b>Shift</b>run</span><span><b>Mouse</b>look and aim</span>
-    <span><b>F</b>flashlight</span><span><b>Esc</b>pause</span>
+    <span><b>F</b>flashlight</span><span><b>M</b>sound</span><span><b>Esc</b>pause</span>
   </div>
 </div>
 <div id="error" role="alert"></div>
 
 <script type="module">
 /* ============================================================================
-   AUDIO PLACEHOLDERS: add your sound files here.
-   Every function below is already called by the game at the right moment.
-   Example:
-     const steps = ['sounds/step1.mp3','sounds/step2.mp3'].map(src => new Audio(src));
-     function playFootstep(surface, running) {
-       const a = steps[Math.floor(Math.random() * steps.length)];
-       a.currentTime = 0; a.volume = running ? 0.7 : 0.4; a.play();
-     }
+   SOUND: everything is made in code, no files needed.
+   To use your own recordings, replace the body of any play… function, for example:
+     const step = new Audio('sounds/step.mp3');
+     function playFootstep(surface, running) { step.currentTime = 0; step.play(); }
    ========================================================================== */
+const S = { ctx: null, muted: false, on: false };
+const chance = (a, b) => a + (b - a) * Math.random();
+function setUpSound() {
+  if (S.ctx) return;
+  const C = window.AudioContext || window.webkitAudioContext; if (!C) return;
+  const c = S.ctx = new C(), n = c.sampleRate * 4;
+  S.noise = c.createBuffer(1, n, c.sampleRate); { const d = S.noise.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1; }
+  S.out = c.createGain(); S.out.gain.value = 0.9; const comp = c.createDynamicsCompressor(); S.out.connect(comp).connect(c.destination); S.meter = c.createAnalyser(); comp.connect(S.meter);
+  // An open, cold echo.
+  const len = c.sampleRate * 3.2 | 0, ir = c.createBuffer(2, len, c.sampleRate); for (let k = 0; k < 2; k++) { const d = ir.getChannelData(k); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 3; }
+  S.echo = c.createConvolver(); S.echo.buffer = ir; const wet = c.createGain(); wet.gain.value = 0.5; S.echo.connect(wet).connect(S.out);
+  // Wind: two bands of noise that swell and fall.
+  S.wind = [[260, 0.7, 0.09], [720, 2.4, 0.035]].map(([f, q, v]) => { const s = loopNoise(), b = filter('bandpass', f, q), g = gain(0); s.connect(b).connect(g).connect(S.out); return { b, g, f, v }; });
+  // A very low hum under everything.
+  S.hum = gain(0.05); S.hum.connect(S.out); for (const f of [41, 43.7, 61.5]) { const o = c.createOscillator(); o.frequency.value = f; o.connect(S.hum); o.start(); }
+  const br = loopNoise(); S.breathBand = filter('bandpass', 900, 1.1); S.breath = gain(0); br.connect(S.breathBand).connect(S.breath).connect(S.out);
+  const sc = loopNoise(); S.scrape = gain(0); S.scrapePan = c.createStereoPanner(); sc.connect(filter('bandpass', 210, 3)).connect(S.scrape).connect(S.scrapePan).connect(S.out);
+  S.next = { cricket: 1, owl: 14, whisper: 24, cry: 34, creak: 6, beat: 0 };
+}
+const gain = v => { const g = S.ctx.createGain(); g.gain.value = v; return g; };
+const filter = (type, f, q = 1) => { const b = S.ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; return b; };
+function loopNoise() { const s = S.ctx.createBufferSource(); s.buffer = S.noise; s.loop = true; s.start(0, Math.random() * 3); return s; }
+/** A burst of filtered noise. */
+function puff({ f = 800, q = 1, type = 'bandpass', v = 0.2, len = 0.15, at = 0, attack = 0.004, pan = 0, echo = 0, to = f }) {
+  if (!S.on) return; const c = S.ctx, t = c.currentTime + at, s = c.createBufferSource(), b = filter(type, f, q), g = gain(0), p = c.createStereoPanner(); s.buffer = S.noise; p.pan.value = pan;
+  b.frequency.setValueAtTime(f, t); b.frequency.exponentialRampToValueAtTime(Math.max(20, to), t + len); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(v, t + attack); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+  s.connect(b).connect(g).connect(p); p.connect(S.out); if (echo) { const e = gain(echo); p.connect(e).connect(S.echo); } s.start(t, Math.random() * 3); s.stop(t + len + 0.05);
+}
+/** One note. curve: [[seconds, hertz], …] */
+function tone({ curve, v = 0.1, type = 'sine', len, at = 0, attack = 0.02, pan = 0, echo = 0, vib = 0, rate = 5.5, band = 0, q = 4 }) {
+  if (!S.on) return; const c = S.ctx, t = c.currentTime + at, o = c.createOscillator(), g = gain(0), p = c.createStereoPanner(); o.type = type; p.pan.value = clampPan(pan);
+  curve.forEach(([s, f], i) => i ? o.frequency.exponentialRampToValueAtTime(f, t + s) : o.frequency.setValueAtTime(f, t)); len ??= curve.at(-1)[0];
+  g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(v, t + attack); g.gain.setValueAtTime(v, t + Math.max(attack, len * 0.55)); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+  if (vib) { const l = c.createOscillator(), d = gain(vib); l.frequency.value = rate; l.connect(d).connect(o.frequency); l.start(t); l.stop(t + len); }
+  let last = o; if (band) { const b = filter('bandpass', band, q); o.connect(b); last = b; } last.connect(g).connect(p); p.connect(S.out); if (echo) { const e = gain(echo); p.connect(e).connect(S.echo); } o.start(t); o.stop(t + len + 0.05);
+}
+const clampPan = p => Math.max(-1, Math.min(1, p));
 
-/** Once per foot hitting the ground. surface: 'dirt' | 'grass' | 'wood'. running: boolean. */
-function playFootstep(surface, running) { /* TODO: footstep sound */ }
-
-/** Called after the player's click, so the browser allows sound. Start looping wind, crickets, owls. */
-function startAmbientNight() { /* TODO: const a = new Audio('sounds/night.mp3'); a.loop = true; a.play(); */ }
-
-/** Called when the game is paused. */
-function stopAmbientNight() { /* TODO: pause the ambient loop */ }
-
-/** Called every frame. lanternDistance is in metres, for a creaking lantern or similar. */
-function updateAmbientNight(dt, lanternDistance) { /* TODO: optional volume changes */ }
-
-/** F key. */
-function playFlashlightClick(isOn) { /* TODO */ }
-
-/** Start of a flashlight flicker. */
-function playFlashlightFlicker() { /* TODO: electric buzz */ }
-
-/** The shadow figure has appeared, silently, at this distance in metres. */
-function playFigureAppear(distance) { /* TODO: low drone */ }
-
-/** The flashlight has hit the figure and it vanishes. */
-function playFigureVanish() { /* TODO: whisper or sting */ }
-
-/** Every frame while running or out of breath. exhaustion: 0 to 1. */
-function updateBreathing(exhaustion) { /* TODO: breathing volume */ }
+/** Once per foot hitting the ground. surface: 'dirt' | 'grass' | 'wood'. */
+function playFootstep(surface, running) {
+  const v = running ? 1.5 : 1;
+  if (surface === 'wood') { tone({ curve: [[0, chance(105, 130)], [0.12, 62]], v: 0.2 * v, attack: 0.003 }); puff({ f: 420, q: 2, v: 0.12 * v, len: 0.08 }); if (Math.random() < 0.25) tone({ curve: [[0, 190], [0.2, 260], [0.35, 210]], type: 'sawtooth', v: 0.012, band: 700, at: 0.08 }); }
+  else if (surface === 'dirt') { puff({ f: 190, type: 'lowpass', v: 0.34 * v, len: 0.12 }); for (let i = 0; i < 4; i++) puff({ f: chance(1500, 3800), q: 2, v: chance(0.02, 0.06) * v, len: 0.04, at: chance(0, 0.1) }); }
+  else { puff({ f: 170, type: 'lowpass', v: 0.26 * v, len: 0.12 }); puff({ f: chance(2300, 3300), q: 0.7, v: 0.05 * v, len: 0.2, attack: 0.05 }); }
+}
+/** Called after the player's click, so that the browser allows sound. */
+function startAmbientNight() { setUpSound(); if (!S.ctx) return; S.on = !S.muted; if (S.on) S.ctx.resume(); }
+function stopAmbientNight() { S.on = false; S.ctx?.suspend(); }
+function toggleSound() { S.muted = !S.muted; S.muted ? stopAmbientNight() : startAmbientNight(); }
+/** Every frame. fear: 0 to 1. */
+function updateAmbientNight(dt, lanternDistance, fear) {
+  if (!S.on) return; const c = S.ctx, t = c.currentTime, n = S.next, gust = 0.55 + 0.45 * Math.sin(t * 0.21) * Math.sin(t * 0.083 + 1) + 0.2 * Math.sin(t * 0.9);
+  for (const w of S.wind) { w.g.gain.setTargetAtTime(w.v * Math.max(0.12, gust), t, 0.6); w.b.frequency.setTargetAtTime(w.f * (0.75 + gust * 0.5), t, 0.8); }
+  S.hum.gain.setTargetAtTime(0.04 + fear * 0.13, t, 0.8); for (const k in n) n[k] -= dt;
+  // The crickets fall silent when something is near.
+  if (n.cricket <= 0) { n.cricket = chance(0.5, 2.6); if (fear < 0.3) { const f = chance(3900, 4700), pan = chance(-1, 1), v = chance(0.003, 0.011); for (let i = 0; i < 3 + Math.random() * 3; i++) tone({ curve: [[0, f], [0.035, f * 1.02]], v, at: i * 0.065, attack: 0.008, pan }); } }
+  if (n.owl <= 0) { n.owl = chance(30, 70); const pan = chance(-1, 1), f = chance(330, 380); [[0, 0.28], [0.5, 0.16], [0.75, 0.55]].forEach(([at, len]) => tone({ curve: [[0, f], [len * 0.4, f * 1.06], [len, f * 0.9]], v: 0.028, at, attack: 0.05, pan, echo: 1.6 })); }
+  if (n.whisper <= 0) { n.whisper = chance(22, 50) * (1 - fear * 0.5); playWhisper(chance(-1, 1)); }
+  if (n.cry <= 0) { n.cry = chance(45, 85); playDistantCry(chance(-1, 1)); }
+  if (n.creak <= 0) { n.creak = chance(3, 7); if (lanternDistance < 16) { const v = 0.02 * (1 - lanternDistance / 16); tone({ curve: [[0, 520], [0.25, 690], [0.5, 560]], type: 'sawtooth', v, band: 1500, q: 7, attack: 0.1 }); } }
+  // Heartbeat
+  if (n.beat <= 0) { n.beat = 60 / (56 + fear * 78); if (fear > 0.12) { const v = 0.1 + fear * 0.5; tone({ curve: [[0, 68], [0.13, 38]], v, attack: 0.008 }); tone({ curve: [[0, 58], [0.13, 34]], v: v * 0.7, at: 0.2 - fear * 0.05, attack: 0.008 }); } }
+}
+function playWhisper(pan = 0, v = 1) { const n = 5 + Math.random() * 6 | 0; let at = 0; for (let i = 0; i < n; i++) { const len = chance(0.07, 0.24); puff({ f: chance(900, 2500), to: chance(900, 3000), q: chance(2.5, 6), v: 0.075 * v, len, at, attack: len * 0.35, pan: clampPan(pan + chance(-0.15, 0.15)), echo: 0.7 }); if (Math.random() < 0.5) puff({ f: 5600, q: 1.4, v: 0.02 * v, len: 0.1, at: at + len * 0.6, attack: 0.03, pan, echo: 0.7 }); at += len * chance(0.8, 1.5); } }
+function playDistantCry(pan = 0) { let at = 0; const f = chance(430, 540); for (let i = 0; i < 4; i++) { const len = chance(0.7, 1.5), top = f * chance(0.95, 1.2); for (const [band, v] of [[820, 0.045], [1350, 0.022]]) tone({ curve: [[0, top * 0.86], [len * 0.25, top], [len, top * 0.68]], type: 'sawtooth', v, band, q: 5, at, attack: len * 0.22, vib: 11, rate: 6.2, pan, echo: 3 }); puff({ f: 1700, q: 1.5, v: 0.008, len: 0.25, at: at + len, attack: 0.1, pan, echo: 2 }); at += len + chance(0.15, 0.6); } }
+function playGiggle(pan = 0) { const f = chance(560, 680); for (let i = 0; i < 8; i++) tone({ curve: [[0, f * (1.15 - i * 0.045)], [0.09, f * (0.92 - i * 0.045)]], type: 'sawtooth', v: 0.05 * (1 - i * 0.07), band: 1300, q: 3, at: i * 0.135 + Math.random() * 0.015, attack: 0.015, pan, echo: 1.6 }); }
+function playSting() { for (const f of [92, 97.5, 311, 329, 466, 494]) tone({ curve: [[0, f], [1.7, f * 0.93]], type: 'sawtooth', v: 0.075, band: f < 100 ? 220 : 1500, q: 0.7, attack: 0.006, echo: 0.8 }); puff({ f: 120, type: 'lowpass', v: 0.7, len: 0.6 }); }
+function playBones(pan = 0) { for (let i = 0; i < 6; i++) puff({ f: chance(900, 2100), q: 9, v: chance(0.12, 0.3), len: 0.035, at: i * chance(0.05, 0.1), pan, echo: 0.4 }); }
+function playSplash(pan = 0) { puff({ f: 700, to: 300, q: 0.8, v: 0.1, len: 0.8, attack: 0.15, pan, echo: 0.6 }); for (let i = 0; i < 7; i++) { const f = chance(300, 720); tone({ curve: [[0, f], [0.08, f * 1.7]], v: 0.03, at: chance(0.1, 1.5), attack: 0.01, pan, echo: 0.7 }); } }
+/** The statue drags itself along while nobody is looking. level: 0 to 1. */
+function updateStoneScrape(level, pan) { if (!S.on) return; const t = S.ctx.currentTime; S.scrape.gain.setTargetAtTime(level * (0.5 + 0.5 * Math.random()) * 0.55, t, 0.05); S.scrapePan.pan.setTargetAtTime(clampPan(pan), t, 0.1); }
+function playFlashlightClick(isOn) { puff({ f: isOn ? 2600 : 1900, q: 4, v: 0.22, len: 0.025 }); }
+function playFlashlightFlicker() { for (let i = 0; i < 5; i++) puff({ f: 3200, q: 3, v: 0.035, len: 0.03, at: chance(0, 0.4) }); }
+/** The jinn has appeared at this distance in metres. */
+function playFigureAppear(distance, pan = 0) { tone({ curve: [[0, 52], [2.6, 39]], type: 'sawtooth', v: 0.2, band: 120, q: 1, attack: 1, pan, echo: 0.6 }); }
+function playFigureVanish(pan = 0) { puff({ f: 300, to: 3200, q: 0.8, v: 0.24, len: 0.7, attack: 0.35, pan, echo: 1.4 }); playWhisper(pan, 1.3); }
+/** Every frame. exhaustion: 0 to 1. */
+function updateBreathing(exhaustion) { if (!S.on) return; const t = S.ctx.currentTime, wave = Math.sin(t * (2.4 + exhaustion * 4)); S.breath.gain.setTargetAtTime(Math.max(0, exhaustion - 0.2) * 0.13 * Math.abs(wave), t, 0.04); S.breathBand.frequency.setTargetAtTime(wave > 0 ? 1300 : 750, t, 0.05); }
 
 
 /* ============================================================================
@@ -100,7 +145,7 @@ if (!THREE) { fail('Three.js could not be downloaded. Check your internet connec
 
 let renderer;
 try {
-  renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
 } catch (e) {
   fail('This browser could not start WebGL. Turn on hardware acceleration in the browser settings, then reload.');
   throw e;
@@ -117,8 +162,8 @@ const CONFIG = {
 };
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const FOG = new THREE.Color('#070d1a');
-const maxRatio = Math.min(devicePixelRatio || 1, 1.75);
+const FOG = new THREE.Color('#111a2c');
+const maxRatio = Math.min(devicePixelRatio || 1, 1.5);
 let pixelRatio = maxRatio;
 renderer.setPixelRatio(pixelRatio);
 renderer.setSize(innerWidth, innerHeight);
@@ -134,7 +179,8 @@ scene.background = FOG;
 scene.fog = new THREE.FogExp2(FOG, CONFIG.fog);
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 420);
 const TIME = { value: 0 };
-const POINT_SCALE = { value: 1 };
+const POINT_SCALE = { value: 1 }, ME = { value: new THREE.Vector2() }, HEAD = { value: new THREE.Vector3() };
+const TORCH = { pos: { value: new THREE.Vector3() }, dir: { value: new THREE.Vector3(0, 0, -1) }, power: { value: 0 } };
 
 
 /* ============================================================================
@@ -204,6 +250,17 @@ function blotches(g, s, n, colours, r0, r1, alpha) {
     }
   }
 }
+/** Turn light and dark into bumps. */
+function normalOf(tex, strength) {
+  const c = tex.image, w = c.width, h = c.height, d = c.getContext('2d').getImageData(0, 0, w, h).data, l = new Float32Array(w * h), out = document.createElement('canvas'); out.width = w; out.height = h;
+  for (let i = 0; i < l.length; i++) l[i] = (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 765;
+  const g = out.getContext('2d'), im = g.createImageData(w, h), at = (x, y) => l[((y + h) % h) * w + (x + w) % w];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const nx = (at(x - 1, y - 1) + 2 * at(x - 1, y) + at(x - 1, y + 1) - at(x + 1, y - 1) - 2 * at(x + 1, y) - at(x + 1, y + 1)) * strength, ny = (at(x - 1, y + 1) + 2 * at(x, y + 1) + at(x + 1, y + 1) - at(x - 1, y - 1) - 2 * at(x, y - 1) - at(x + 1, y - 1)) * strength, k = 127 / Math.hypot(nx, ny, 1), i = (y * w + x) * 4;
+    im.data[i] = 128 + nx * k; im.data[i + 1] = 128 + ny * k; im.data[i + 2] = 128 + k; im.data[i + 3] = 255;
+  }
+  g.putImageData(im, 0, 0); const t = new THREE.CanvasTexture(out); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; return t;
+}
 function grain(g, s, h, amount) {
   const d = g.getImageData(0, 0, s, h);
   for (let i = 0; i < d.data.length; i += 4) { const n = (rnd() - 0.5) * amount; d.data[i] += n; d.data[i + 1] += n; d.data[i + 2] += n; }
@@ -266,35 +323,49 @@ const dirtTex = paint(512, (g, s) => {
 });
 const glowTex = paint(128, (g, s) => { const f = g.createRadialGradient(64, 64, 0, 64, 64, 64); f.addColorStop(0, 'rgba(255,255,255,1)'); f.addColorStop(0.3, 'rgba(255,255,255,.36)'); f.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = f; g.fillRect(0, 0, s, s); });
 
+const smokeTex = paint(256, (g, s) => { for (let i = 0; i < 90; i++) { const a = rnd() * 6.283, d = Math.sqrt(rnd()) * 78, r = range(18, 46), x = 128 + Math.cos(a) * d, y = 128 + Math.sin(a) * d, f = g.createRadialGradient(x, y, 0, x, y, r); f.addColorStop(0, `rgba(255,255,255,${0.16 * (1 - d / 95)})`); f.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = f; g.fillRect(0, 0, s, s); } });
+/** Moss and damp creep up from the soil. */
+const mossy = s => {
+  s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying float vLow;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLow=transformed.y;');
+  s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vLow;').replace('#include <map_fragment>', `#include <map_fragment>
+    float damp = smoothstep(.62, 0., vLow + (diffuseColor.g - .22) * 1.5); diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(.5, .66, .34), damp * .85); diffuseColor.rgb *= mix(.62, 1., smoothstep(-.02, .22, vLow));`);
+};
 const M = {
-  stone: new THREE.MeshStandardMaterial({ map: stoneTex, bumpMap: stoneTex, bumpScale: 2.2, roughness: 0.94 }),
-  brick: new THREE.MeshStandardMaterial({ map: brickTex, bumpMap: brickTex, bumpScale: 3, roughness: 0.97 }),
-  wood: new THREE.MeshStandardMaterial({ map: woodTex, bumpMap: woodTex, bumpScale: 2.4, roughness: 0.95 }),
-  bark: new THREE.MeshStandardMaterial({ map: barkTex, bumpMap: barkTex, bumpScale: 3, roughness: 1 }),
-  rust: new THREE.MeshStandardMaterial({ map: rustTex, bumpMap: rustTex, bumpScale: 1.6, roughness: 0.8, metalness: 0.25 }),
-  mound: new THREE.MeshStandardMaterial({ map: dirtTex, bumpMap: dirtTex, bumpScale: 3, roughness: 1 }),
+  stone: new THREE.MeshStandardMaterial({ map: stoneTex, normalMap: normalOf(stoneTex, 2.53), roughness: 0.94 }),
+  brick: new THREE.MeshStandardMaterial({ map: brickTex, normalMap: normalOf(brickTex, 3.45), roughness: 0.97 }),
+  wood: new THREE.MeshStandardMaterial({ map: woodTex, normalMap: normalOf(woodTex, 2.76), roughness: 0.95 }),
+  bark: new THREE.MeshStandardMaterial({ map: barkTex, normalMap: normalOf(barkTex, 3.45), roughness: 1 }),
+  rust: new THREE.MeshStandardMaterial({ map: rustTex, normalMap: normalOf(rustTex, 1.84), roughness: 0.8, metalness: 0.25 }),
+  mound: new THREE.MeshStandardMaterial({ map: dirtTex, normalMap: normalOf(dirtTex, 3.45), roughness: 1 }),
   wax: new THREE.MeshStandardMaterial({ color: '#cdbf9c', roughness: 0.6, emissive: '#7a4a18', emissiveIntensity: 0.35 }),
   twig: new THREE.MeshLambertMaterial({ color: '#4d4232' })
 };
+M.stone.onBeforeCompile = M.brick.onBeforeCompile = mossy;
 
 
 /* ============================================================================
    LAND: height, paths, collisions
    ========================================================================== */
-const H = CONFIG.half, SHED = { x: -27, z: -92 };
+const H = CONFIG.half, SHED = { x: -27, z: -92 }, POND = { x: 17, z: 76 }, WATER = -0.22, STATUE = { x: 3.2, z: 33, yaw: -1.2 };
+const CRYPTS = [{ x: 40, z: 104 }, { x: -46, z: 82 }, { x: -58, z: -20 }, { x: 62, z: -42 }, { x: 24, z: -104 }];
+const pondRadius = a => 10 * (1 + 0.1 * Math.sin(a * 2 + 1) + 0.07 * Math.sin(a * 3 + 0.5));
+/** Metres to the bank; below zero is water. */
+const pondGap = (x, z) => { const dx = x - POND.x, dz = z - POND.z, d = Math.hypot(dx, dz); return d > 40 ? d - 10 : d - pondRadius(Math.atan2(dz, dx)); };
+const onJetty = (x, z) => Math.abs(x - POND.x) < 0.75 && z > POND.z + 3.6 && z < POND.z + 9.7;
 const curve = pts => new THREE.CatmullRomCurve3(pts.map(([x, z]) => new THREE.Vector3(x, 0, z)));
 const PATHS = [
   { width: 3.6, line: curve([[0, 158], [0, 138], [7, 108], [-9, 74], [-3, 42], [13, 8], [2, -28], [-19, -60], [-27, -86]]) },
   { width: 2.2, line: curve([[-3, 42], [-42, 52], [-88, 38], [-122, 66]]) },
   { width: 2.2, line: curve([[13, 8], [52, -4], [92, 14], [126, -14]]) },
-  { width: 2, line: curve([[2, -28], [40, -58], [78, -96], [112, -112]]) }
+  { width: 2, line: curve([[2, -28], [40, -58], [78, -96], [112, -112]]) },
+  { width: 1.8, line: curve([[4, 101], [11, 95], [16.6, 90], [17, 85]]) }
 ];
 const pathPoints = PATHS.flatMap(p => p.line.getSpacedPoints(Math.round(p.line.getLength() / 1.2)).map(q => ({ x: q.x, z: q.z, w: p.width / 2 })));
 const pathGap = (x, z) => { let best = 1e9; for (const p of pathPoints) { const d = Math.hypot(p.x - x, p.z - z) - p.w; if (d < best) best = d; } return best; };
 
 function groundHeight(x, z) {
   const h = 0.6 * Math.sin(x * 0.045 + 1) * Math.cos(z * 0.038) + 0.26 * Math.sin(x * 0.11 + z * 0.07) + 0.07 * Math.sin(x * 0.31) * Math.sin(z * 0.27);
-  return h * smooth(5, 14, Math.hypot(x - SHED.x, z - SHED.z)) * smooth(4, 16, Math.hypot(x, z - H));
+  return h * smooth(5, 14, Math.hypot(x - SHED.x, z - SHED.z)) * smooth(4, 16, Math.hypot(x, z - H)) * smooth(1, 9, pondGap(x, z)) - 1.5 * (1 - smooth(-5.5, 0.8, pondGap(x, z)));
 }
 
 const hash = new Map(), CELL = 4, walls = [];
@@ -312,7 +383,7 @@ function nearby(x, z) {
   return out;
 }
 /** Push a walker of radius r out of whatever it touches. */
-function resolve(p, r) {
+function resolve(p, r, itself = false) {
   for (let pass = 0; pass < 2; pass++) {
     for (const c of nearby(p.x, p.z)) { const dx = p.x - c.x, dz = p.z - c.z, d = Math.hypot(dx, dz), m = c.r + r; if (d < m) { const k = d > 1e-4 ? m / d : 0; p.x = k ? c.x + dx * k : c.x + m; p.z = c.z + dz * k; } }
     for (const w of walls) {
@@ -321,6 +392,12 @@ function resolve(p, r) {
       if (d > 1e-4) { if (d < r) { p.x = nx + dx / d * r; p.z = nz + dz / d * r; } }
       else { const s = [p.x - w.x0, w.x1 - p.x, p.z - w.z0, w.z1 - p.z], i = s.indexOf(Math.min(...s)); if (i === 0) p.x = w.x0 - r; else if (i === 1) p.x = w.x1 + r; else if (i === 2) p.z = w.z0 - r; else p.z = w.z1 + r; }
     }
+  }
+  if (!itself && statue.awake) { const dx = p.x - statue.x, dz = p.z - statue.z, d = Math.hypot(dx, dz) || 1; if (d < 0.42 + r) { p.x = statue.x + dx / d * (0.42 + r); p.z = statue.z + dz / d * (0.42 + r); } }
+  // Out of the water, unless on the jetty.
+  if (pondGap(p.x, p.z) < -0.5) {
+    if (onJetty(p.x, p.z) || Math.abs(p.x - POND.x) < 0.95 && p.z > POND.z) { p.x = clamp(p.x, POND.x - 0.5, POND.x + 0.5); p.z = Math.max(p.z, POND.z + 4); }
+    else { const a = Math.atan2(p.z - POND.z, p.x - POND.x), d = pondRadius(a) - 0.5; p.x = POND.x + Math.cos(a) * d; p.z = POND.z + Math.sin(a) * d; }
   }
   const edge = H - 0.45 - r; p.x = clamp(p.x, -edge, edge); p.z = clamp(p.z, -edge, edge);
 }
@@ -334,7 +411,7 @@ function solidAt(x, y, z, pad) {
 /* Ground: one mesh; a painted mask blends dry grass into dirt. */
 const LAND = 340;
 {
-  const geo = new THREE.PlaneGeometry(LAND, LAND, 170, 170).rotateX(-Math.PI / 2), p = geo.attributes.position;
+  const geo = new THREE.PlaneGeometry(LAND, LAND, 230, 230).rotateX(-Math.PI / 2), p = geo.attributes.position;
   for (let i = 0; i < p.count; i++) p.setY(i, groundHeight(p.getX(i), p.getZ(i)));
   geo.computeVertexNormals();
   const mask = paint(2048, (g, s) => {
@@ -344,20 +421,24 @@ const LAND = 340;
       g.strokeStyle = `rgba(255,255,255,${a})`; g.lineWidth = Math.max(0.5, path.width + extra) / LAND * s; g.beginPath();
       path.line.getSpacedPoints(120).forEach((q, i) => i ? g.lineTo(at(q.x), at(q.z)) : g.moveTo(at(q.x), at(q.z))); g.stroke();
     }
+    { g.fillStyle = 'rgba(255,255,255,.3)'; for (const e of [2.6, 1.8, 1, 0.4]) { g.beginPath(); for (let i = 0; i <= 60; i++) { const a = i / 60 * 6.2832, q = pondRadius(a) + e; g.lineTo(at(POND.x + Math.cos(a) * q), at(POND.z + Math.sin(a) * q)); } g.fill(); } }
     const f = g.createRadialGradient(at(SHED.x), at(SHED.z), 0, at(SHED.x), at(SHED.z), 8 / LAND * s); f.addColorStop(0, '#fff'); f.addColorStop(0.5, 'rgba(255,255,255,.8)'); f.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = f; g.fillRect(0, 0, s, s);
   }, { color: false });
-  const bump = grassTex.clone(); bump.colorSpace = THREE.NoColorSpace; bump.repeat.set(85, 85);
-  const mat = new THREE.MeshStandardMaterial({ map: grassTex, bumpMap: bump, bumpScale: 3.5, roughness: 1, dithering: true });
+  const dryN = normalOf(grassTex, 2.2), dirtN = normalOf(dirtTex, 3);
+  const mat = new THREE.MeshStandardMaterial({ map: grassTex, normalMap: dryN, roughness: 1 });
   mat.onBeforeCompile = s => {
-    s.uniforms.uDirt = { value: dirtTex }; s.uniforms.uMask = { value: mask };
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uDirt,uMask;').replace('#include <map_fragment>', `
+    s.uniforms.uDirt = { value: dirtTex }; s.uniforms.uMask = { value: mask }; s.uniforms.uDirtN = { value: dirtN };
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uDirt,uMask,uDirtN;').replace('#include <map_fragment>', `
       vec3 dry = texture2D(map, vMapUv * 85.).rgb;
       float patchy = texture2D(map, vMapUv * 9.).g;
       vec3 dirt = texture2D(uDirt, vMapUv * 90.).rgb * (1.25 + patchy * 3.4);
       float worn = texture2D(uMask, vMapUv).r;
       float bare = smoothstep(.3, .62, worn + (dry.g - .05) * 1.6);
       bare = max(bare, smoothstep(.055, .03, patchy) * .5);
-      diffuseColor.rgb *= mix(dry * (.6 + patchy * 9.), dirt, bare);`);
+      vec2 at = vec2(vMapUv.x - .5, .5 - vMapUv.y) * 340.; float wet = smoothstep(15.5, 9.5, distance(at, vec2(17., 76.)));
+      diffuseColor.rgb *= mix(dry * (.6 + patchy * 9.), dirt, bare) * mix(1., .5, wet);`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(1., .95 - smoothstep(.06, .03, patchy) * .2, bare) * mix(1., .72, wet);')
+      .replace('#include <normal_fragment_maps>', 'vec3 mapN = mix(texture2D(normalMap, vMapUv * 85.).xyz, texture2D(uDirtN, vMapUv * 90.).xyz, bare) * 2. - 1.; normal = normalize(tbn * mapN);');
   };
   const ground = new THREE.Mesh(geo, mat); ground.receiveShadow = true; scene.add(ground);
 }
@@ -430,14 +511,25 @@ const engraved = EPITAPHS.map(([name, years, line]) => new THREE.MeshStandardMat
   })
 }));
 
-const candleSpots = [], graves = Object.fromEntries(Object.keys(STONES).map(k => [k, []])), letters = EPITAPHS.map(() => ({})), shards = [], mounds = [];
+/** Trees with a low branch, where someone sits. */
+const perchTrees = [];
+for (const p of pathPoints) {
+  if (perchTrees.length > 8) break; const a = rnd() * 6.283, d = p.w + range(2.4, 3.2), x = p.x + Math.cos(a) * d, z = p.z + Math.sin(a) * d;
+  if (Math.abs(x) > 140 || Math.abs(z) > 132 || pondGap(x, z) < 2.5 || pathGap(x, z) < 1.8 || Math.hypot(x - SHED.x, z - SHED.z) < 12 || Math.hypot(x - STATUE.x, z - STATUE.z) < 8 || perchTrees.some(q => Math.hypot(q.x - x, q.z - z) < 38)) continue;
+  perchTrees.push({ x, z, ry: Math.atan2(z - p.z, p.x - x) });
+}
+{ const a = 2.6, d = pondRadius(a) + 1.9; perchTrees.push({ x: POND.x + Math.cos(a) * d, z: POND.z + Math.sin(a) * d, ry: a - Math.PI }); }
+for (const t of perchTrees) blockRound(t.x, t.z, 0.4, 5);
+blockBox(STATUE.x - 0.62, STATUE.x + 0.62, STATUE.z - 0.62, STATUE.z + 0.62, 1);
+const keptClear = (x, z) => pondGap(x, z) < 2.6 || perchTrees.some(t => Math.hypot(t.x - x, t.z - z) < 1.7) || Math.hypot(x - STATUE.x, z - STATUE.z) < 2.4 || CRYPTS.some(c => Math.abs(c.x - x) < 3.6 && Math.abs(c.z - z) < 4.6);
+const seats = [], hands = [], candleSpots = [], graves = Object.fromEntries(Object.keys(STONES).map(k => [k, []])), letters = EPITAPHS.map(() => ({})), shards = [], mounds = [];
 {
   const mix = ['round', 'round', 'round', 'shouldered', 'shouldered', 'gothic', 'gothic', 'cross', 'cross', 'broken', 'broken', 'celtic', 'obelisk', 'tomb'];
   const tone = () => new THREE.Color().setHSL(range(0.08, 0.6), 0.05, range(0.5, 0.82));
   for (let row = 0, z = -138; z < 136; z += 5.2, row++) for (let col = 0, x = -140; x <= 140; x += 3.1, col++) {
     if (col % 9 === 4 || row % 8 === 5 || rnd() < 0.36) continue;
     const px = x + range(-0.35, 0.35), pz = z + range(-0.35, 0.35);
-    if (Math.hypot(px - SHED.x, pz - SHED.z) < 11 || pathGap(px, pz) < 1.3) continue;
+    if (Math.hypot(px - SHED.x, pz - SHED.z) < 11 || pathGap(px, pz) < 1.3 || keptClear(px, pz)) continue;
     const kind = pick(mix), T = STONES[kind], bad = rnd() < 0.24, heavy = kind === 'tomb' || kind === 'obelisk';
     const it = { x: px, z: pz, y: groundHeight(px, pz) - 0.03, ry: range(-0.09, 0.09), rx: heavy ? range(-0.03, 0.03) : bad ? range(-0.36, 0.3) : range(-0.05, 0.05), rz: heavy ? range(-0.03, 0.03) : bad ? range(-0.26, 0.26) : range(-0.04, 0.04), s: range(0.88, 1.16), color: tone() };
     graves[kind].push(it); blockRound(px, pz, T.r * it.s, T.h * it.s);
@@ -447,6 +539,10 @@ const candleSpots = [], graves = Object.fromEntries(Object.keys(STONES).map(k =>
     if (kind !== 'tomb' && rnd() < 0.5) mounds.push({ x: px, z: pz + 1.45, ry: it.ry, s: range(0.85, 1.1), sy: range(0.6, 1.2) });
     if (rnd() < 0.085) candleSpots.push({ x: px + range(-0.3, 0.3), z: pz + (kind === 'tomb' ? 1.75 : 0.62) });
   }
+  const upright = ['round', 'shouldered', 'gothic'].flatMap(k => graves[k]).filter(g => Math.abs(g.rx) < 0.06 && Math.abs(g.rz) < 0.05).map(g => ({ g, d: pathGap(g.x, g.z) })).filter(o => o.d < 8).sort((a, b) => a.d - b.d);
+  for (const { g } of upright) if (seats.length < 16 && !seats.some(q => Math.hypot(q.x - g.x, q.z - g.z) < 24)) seats.push(g);
+  for (const g of seats) { blockRound(g.x, g.z + 0.55, 0.4, 0.8); for (const l of [mounds, candleSpots]) for (let i = l.length; i--;) if (Math.abs(l[i].x - g.x) < 0.8 && Math.abs(l[i].z - g.z - 0.9) < 1) l.splice(i, 1); }
+  for (const m of mounds) if (pathGap(m.x, m.z) < 9 && hands.length < 44 && !hands.some(q => Math.hypot(q.x - m.x, q.z - m.z) < 5)) hands.push({ x: m.x + range(-0.15, 0.15), z: m.z + range(-0.4, 0.4), ry: rnd() * 6.283 });
   for (const [k, list] of Object.entries(graves)) scatter(STONES[k].geo, M.stone, list);
   scatter(shardGeo, M.stone, shards); scatter(moundGeo, M.mound, mounds, { cast: false });
   letters.forEach((e, n) => { for (const [k, list] of Object.entries(e)) { const [w, h, y, z] = STONES[k].text; scatter(new THREE.PlaneGeometry(w, h).translate(0, y, z - 0.008), engraved[n], list, { cast: false }); } });
@@ -486,22 +582,32 @@ const treeGeos = Array.from({ length: 4 }, () => {
   for (let i = 0; i < 6; i++) { const a = i * 1.05 + range(-0.3, 0.3), c = Math.cos(a), s = Math.sin(a); parts.push(tube([new THREE.Vector3(c * 0.1, 0.55, s * 0.1), new THREE.Vector3(c * 0.42, 0.14, s * 0.42), new THREE.Vector3(c * 1.0, -0.16, s * 1.0)], [0.17, 0.11, 0.03], 5)); }
   return merge(parts);
 });
+const treeSpots = [], perches = [];
 const bushGeos = Array.from({ length: 2 }, () => { const parts = []; for (let i = 0; i < 9; i++) { const a = rnd() * 6.283; grow(parts, new THREE.Vector3(0, -0.05, 0), new THREE.Vector3(Math.cos(a), range(0.5, 1.4), Math.sin(a)), range(0.5, 0.85), 0.014, 1, 0.42); } return merge(parts); });
 {
   const trees = treeGeos.map(() => []), bushes = bushGeos.map(() => []), dark = new THREE.Color();
   for (let i = 0; i < 1200 && trees.flat().length < 175; i++) {
     const outside = i % 9 === 0, x = range(-164, 164), z = range(-164, 164), inside = Math.abs(x) < 146 && Math.abs(z) < 146;
     if (outside === inside || !inside && (Math.abs(x) < 153 && Math.abs(z) < 153) || Math.abs(x) < 7 && z > 136) continue;
-    if (inside && (pathGap(x, z) < 1.4 || Math.hypot(x - SHED.x, z - SHED.z) < 7.5 || [...nearby(x, z)].some(c => Math.hypot(c.x - x, c.z - z) < c.r + 0.8))) continue;
+    if (inside && (pathGap(x, z) < 1.4 || Math.hypot(x - SHED.x, z - SHED.z) < 7.5 || keptClear(x, z) || perchTrees.some(t => Math.hypot(t.x - x, t.z - z) < 6) || [...nearby(x, z)].some(c => Math.hypot(c.x - x, c.z - z) < c.r + 0.8))) continue;
     const s = range(0.8, 1.45); trees[i % 4].push({ x, z, ry: rnd() * 6.283, s, color: dark.clone().setScalar(range(0.6, 1)) }); blockRound(x, z, 0.34 * s, 5);
   }
-  for (let i = 0; i < 520; i++) { const x = range(-148, 148), z = range(-148, 148); if (pathGap(x, z) < 0.5 || Math.hypot(x - SHED.x, z - SHED.z) < 5) continue; bushes[i % 2].push({ x, z, ry: rnd() * 6.283, s: range(0.7, 1.5) }); }
+  for (let i = 0; i < 520; i++) { const x = range(-148, 148), z = range(-148, 148); if (pathGap(x, z) < 0.5 || Math.hypot(x - SHED.x, z - SHED.z) < 5 || keptClear(x, z)) continue; bushes[i % 2].push({ x, z, ry: rnd() * 6.283, s: range(0.7, 1.5) }); }
+  for (let i = 0; i < 15; i++) { const a = i / 15 * 6.283 + range(-0.12, 0.12), d = pondRadius(a) + range(1.2, 3.6), x = POND.x + Math.cos(a) * d, z = POND.z + Math.sin(a) * d; if (Math.abs(x - POND.x) < 4 && z > POND.z || perchTrees.some(t => Math.hypot(t.x - x, t.z - z) < 2.5)) continue; trees[i % 4].push({ x, z, ry: rnd() * 6.283, s: range(0.9, 1.35) }); blockRound(x, z, 0.4, 5); }
+  treeSpots.push(...trees.flat(), ...perchTrees);
+  const P = (x, y, z) => new THREE.Vector3(x, y, z), parts = [tube([P(0, -0.3, 0), P(0.05, 0.5, 0.03), P(0.08, 1.3, 0.05), P(-0.04, 2.2, 0.02), P(0.03, 3.05, -0.03), P(0.2, 4, 0.08), P(0.1, 4.9, 0.2)], [0.42, 0.33, 0.28, 0.26, 0.24, 0.17, 0.12], 10), tube([P(0, 3, 0), P(0.6, 3.22, 0.05), P(1.4, 3.3, 0), P(2.2, 3.24, 0.08), P(3, 3.45, 0.2), P(3.6, 3.9, 0.1)], [0.17, 0.13, 0.11, 0.09, 0.055, 0.01], 8)];
+  for (const [f, d, l, q] of [[P(0.1, 4.9, 0.2), P(0.4, 1, 0.3), 2.4, 0.11], [P(0.15, 4, 0.08), P(-1, 0.8, 0.3), 2.6, 0.12], [P(0.03, 3.4, 0), P(-0.4, 0.5, -1), 2.3, 0.11], [P(0.2, 4.2, 0.1), P(0.8, 0.9, -0.6), 2.2, 0.09]]) grow(parts, f, d, l, q, 2, 0.32);
+  for (const [x, y, z] of [[2.2, 3.24, 0.08], [2.8, 3.4, 0.16], [0.7, 3.24, 0.05]]) grow(parts, P(x, y, z), P(0.3, range(0.4, 1), range(-0.9, 0.9)), 1, 0.035, 1, 0.4);
+  for (let i = 0; i < 7; i++) { const a = i * 0.9, c = Math.cos(a), q = Math.sin(a); parts.push(tube([P(c * 0.12, 0.6, q * 0.12), P(c * 0.5, 0.15, q * 0.5), P(c * 1.2, -0.17, q * 1.2)], [0.2, 0.13, 0.03], 6)); }
+  scatter(merge(parts), M.bark, perchTrees);
+  // The seat, turned towards the gate so that it is met face to face.
+  for (const t of perchTrees) { const c = Math.cos(t.ry), q = Math.sin(t.ry); perches.push({ x: t.x + c * 1.4, z: t.z - q * 1.4, y: groundHeight(t.x, t.z) + 3.42, yaw: t.ry + (c >= 0 ? 0 : Math.PI) }); }
   trees.forEach((l, i) => scatter(treeGeos[i], M.bark, l)); bushes.forEach((l, i) => scatter(bushGeos[i], M.twig, l, { receive: false }));
 }
 {
   const pos = [], nor = [], tip = [];
-  for (let i = 0; i < 9; i++) {
-    const a = rnd() * 6.283, r = rnd() * 0.16, x = Math.cos(a) * r, z = Math.sin(a) * r, b = rnd() * 6.283, w = range(0.008, 0.016), h = range(0.2, 0.5), lx = Math.cos(a) * h * 0.45, lz = Math.sin(a) * h * 0.45, cx = Math.cos(b) * w, cz = Math.sin(b) * w;
+  for (let i = 0; i < 13; i++) {
+    const a = rnd() * 6.283, r = rnd() * 0.2, x = Math.cos(a) * r, z = Math.sin(a) * r, b = rnd() * 6.283, w = range(0.008, 0.016), h = range(0.14, 0.5), lx = Math.cos(a) * h * 0.45, lz = Math.sin(a) * h * 0.45, cx = Math.cos(b) * w, cz = Math.sin(b) * w;
     const A = [x - cx, -0.03, z - cz], B = [x + cx, -0.03, z + cz], C = [x + lx * 0.35 - cx * 0.7, h * 0.6, z + lz * 0.35 - cz * 0.7], D = [x + lx * 0.35 + cx * 0.7, h * 0.6, z + lz * 0.35 + cz * 0.7], E = [x + lx, h, z + lz];
     pos.push(...A, ...B, ...C, ...C, ...B, ...D, ...C, ...D, ...E); tip.push(0, 0, 0.5, 0.5, 0, 0.5, 0.5, 0.5, 1); for (let k = 0; k < 9; k++) nor.push(lx * 0.6, 1, lz * 0.6);
   }
@@ -519,8 +625,28 @@ const bushGeos = Array.from({ length: 2 }, () => { const parts = []; for (let i 
       .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;');
   };
   const list = [], colours = ['#8a7d52', '#6f6a44', '#94835a', '#59583a'].map(c => new THREE.Color(c));
-  for (let i = 0; i < 30000; i++) { const x = range(-149, 149), z = range(-149, 149), g = pathGap(x, z); if (g < 0 && rnd() < 0.97 || g < 0.5 && rnd() < 0.5 || Math.hypot(x - SHED.x, z - SHED.z) < 4.5) continue; list.push({ x, z, ry: rnd() * 6.283, s: range(0.6, 1.35), sy: range(0.7, 1.3), color: pick(colours) }); }
+  for (let i = 0; i < 46000; i++) { const x = range(-149, 149), z = range(-149, 149), g = pathGap(x, z); if (pondGap(x, z) < 0.2 || Math.sin(x * 0.4 + Math.sin(z * 0.3) * 2) * Math.cos(z * 0.37) < -0.45 && rnd() < 0.7) continue; if (g < 0 && rnd() < 0.97 || g < 0.5 && rnd() < 0.5 || Math.hypot(x - SHED.x, z - SHED.z) < 4.5) continue; list.push({ x, z, ry: rnd() * 6.283, s: range(0.6, 1.35), sy: range(0.7, 1.3), color: pick(colours) }); }
   scatter(geo, mat, list, { cast: false, receive: true });
+}
+
+
+/* ============================================================================
+   CRYPTS, FALLEN LEAVES, PEBBLES
+   ========================================================================== */
+{
+  const stone = [box(4.4, 0.9, 4.8, 0, -0.05, 0), box(4.9, 0.4, 0.5, 0, 0, 2.55), box(3.5, 2.6, 0.35, 0, 1.7, -1.9), ...[-1, 1].flatMap(s => [box(0.35, 2.6, 4, s * 1.6, 1.7, -0.1), box(1.05, 2.6, 0.35, s * 1.22, 1.7, 1.4), rod(0.15, 0.18, 2.3, 14, s * 1.45, 1.68, 2.05), box(0.46, 0.16, 0.46, s * 1.45, 0.52, 2.05), box(0.46, 0.18, 0.46, s * 1.45, 2.9, 2.05), box(0.42, 0.5, 0.42, s * 1.95, 3.55, 2.2), put(new THREE.SphereGeometry(0.17, 10, 8), s * 1.95, 3.9, 2.2)]), box(1.5, 0.55, 0.35, 0, 2.75, 1.4), box(4.3, 0.34, 4.7, 0, 3.15, 0.05), put(extrude(outline([[-2.1, 0], [2.1, 0], [0, 0.95]]), 4.6), 0, 3.32, 0.05), put(extrude(crossShape, 0.14), 0, 4.2, 2.1, 0, 0, 0.06, 0.6)];
+  const door = []; for (let i = 0; i < 9; i++) door.push(rod(0.014, 0.014, 2.05, 6, -0.6 + i * 0.15, 1.45, 1.44)); for (const y of [0.55, 1.4, 2.35]) door.push(box(1.35, 0.05, 0.04, 0, y, 1.44)); door.push(put(new THREE.TorusGeometry(0.2, 0.02, 6, 18), 0, 1.75, 1.47));
+  const sg = boxUV(merge(stone), 1.3), dg = boxUV(merge(door), 0.5);
+  for (const c of CRYPTS) { const y = groundHeight(c.x, c.z); for (const [g, m] of [[sg, M.stone], [dg, M.rust]]) { const o = new THREE.Mesh(g, m); o.position.set(c.x, y, c.z); o.castShadow = o.receiveShadow = true; scene.add(o); } const inside = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 2.2), new THREE.MeshBasicMaterial({ color: '#010203' })); inside.position.set(c.x, y + 1.5, c.z + 1.24); scene.add(inside); blockBox(c.x - 2.2, c.x + 2.2, c.z - 2.4, c.z + 2.75, y + 4); }
+
+  const leaf = outline([[0, -0.05], [0.022, -0.02], [0.03, 0.008], [0.014, 0.034], [0, 0.055], [-0.014, 0.034], [-0.03, 0.008], [-0.022, -0.02]]), lg = new THREE.ShapeGeometry(leaf); { const p = lg.attributes.position; for (let i = 0; i < p.count; i++) p.setZ(i, Math.abs(p.getX(i)) * 0.6 + p.getY(i) ** 2 * 3); lg.computeVertexNormals(); }
+  const leaves = [], tones = ['#5a3d20', '#3e2c1a', '#6b4d28', '#332a1e', '#4d2f1c'].map(c => new THREE.Color(c));
+  const drop = (x, z) => { if (pondGap(x, z) > 0 && Math.hypot(x - SHED.x, z - SHED.z) > 3.6 && Math.abs(x) < 149 && Math.abs(z) < 149) leaves.push({ x, z, y: groundHeight(x, z) + 0.012, rx: -Math.PI / 2 + range(-0.35, 0.35), ry: rnd() * 6.283, s: range(0.7, 1.7), color: pick(tones) }); };
+  for (const t of treeSpots) for (let i = 0; i < 62; i++) { const a = rnd() * 6.283, r = Math.sqrt(rnd()) * 5.5; drop(t.x + Math.cos(a) * r, t.z + Math.sin(a) * r); }
+  for (let i = 0; i < 9000; i++) drop(range(-149, 149), range(-149, 149));
+  scatter(lg, new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), leaves, { cast: false });
+  const pebbles = []; for (let i = 0; i < 7000; i++) { const p = pick(pathPoints), x = p.x + range(-2.6, 2.6), z = p.z + range(-2.6, 2.6); if (pondGap(x, z) > 0) pebbles.push({ x, z, rx: rnd() * 3, ry: rnd() * 3, s: range(0.012, 0.055), sy: 0.65, color: new THREE.Color().setScalar(range(0.5, 1)) }); }
+  scatter(new THREE.IcosahedronGeometry(1, 0), M.stone, pebbles, { cast: false });
 }
 
 
@@ -615,8 +741,8 @@ const lantern = new THREE.Group(), lanternLight = new THREE.PointLight('#ff9a42'
   const ironMesh = new THREE.Mesh(iron, M.rust); lantern.add(ironMesh, glass, flame, lanternLight); lanternLight.position.y = -0.3;
   lantern.position.set(X - 0.4, 2.42, Z + hz + 1.25); scene.add(lantern);
 }
-const onBoards = (x, z) => Math.abs(x - SHED.x) < 2.5 && z > SHED.z - 2.1 && z < SHED.z + 3.5;
-const floorHeight = (x, z) => onBoards(x, z) ? 0.12 : groundHeight(x, z);
+const onBoards = (x, z) => onJetty(x, z) || Math.abs(x - SHED.x) < 2.5 && z > SHED.z - 2.1 && z < SHED.z + 3.5;
+const floorHeight = (x, z) => onJetty(x, z) ? 0.21 : onBoards(x, z) ? 0.12 : groundHeight(x, z);
 
 
 /* ============================================================================
@@ -681,8 +807,47 @@ const MOON_DIR = new THREE.Vector3(-0.42, 0.46, -0.78).normalize(), sky = new TH
 scene.add(new THREE.HemisphereLight('#4a608f', '#1a1f28', 4.6));
 const moonlight = new THREE.DirectionalLight('#86a3da', 2.6); moonlight.position.copy(MOON_DIR).multiplyScalar(100); scene.add(moonlight);
 
-const mist = Array.from({ length: 14 }, () => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: '#2b3b5a', transparent: true, opacity: 0, depthWrite: false, fog: false })); s.home = { x: range(-24, 24), z: range(-24, 24), v: range(0.15, 0.4) }; s.scale.set(range(12, 20), range(2.4, 4), 1); scene.add(s); return s; });
-function moveMist(p, dt) { for (const s of mist) { s.home.x += s.home.v * dt; const wrap = (v, c) => ((v - c + 24) % 48 + 48) % 48 - 24 + c, x = wrap(s.home.x, p.x), z = wrap(s.home.z, p.z), d = Math.max(Math.abs(x - p.x), Math.abs(z - p.z)), c = Math.hypot(x - camera.position.x, z - camera.position.z); s.position.set(x, groundHeight(x, z) + 0.7, z); s.material.opacity = 0.17 * (1 - smooth(15, 23, d)) * smooth(4, 9, c); } }
+const mist = Array.from({ length: 14 }, () => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: smokeTex, color: '#5a7096', transparent: true, opacity: 0, depthWrite: false, fog: false })); s.home = { x: range(-24, 24), z: range(-24, 24), v: range(0.15, 0.4) }; s.scale.set(range(12, 20), range(2.6, 5), 1); scene.add(s); return s; });
+function moveMist(p, dt) { for (const s of mist) { s.home.x += s.home.v * dt; const wrap = (v, c) => ((v - c + 24) % 48 + 48) % 48 - 24 + c, x = wrap(s.home.x, p.x), z = wrap(s.home.z, p.z), d = Math.max(Math.abs(x - p.x), Math.abs(z - p.z)), c = Math.hypot(x - camera.position.x, z - camera.position.z); s.position.set(x, groundHeight(x, z) + 0.7, z); s.material.opacity = 0.26 * smooth(-1, 5, pondGap(x, z)) * (1 - smooth(15, 23, d)) * smooth(4, 9, c); } }
+
+
+/* ============================================================================
+   THE POND: black water, a rotten jetty, reeds
+   ========================================================================== */
+{
+  const shape = new THREE.Shape(); for (let i = 0; i <= 72; i++) { const a = i / 72 * Math.PI * 2, r = pondRadius(a) - 0.1; i ? shape.lineTo(Math.cos(a) * r, -Math.sin(a) * r) : shape.moveTo(Math.cos(a) * r, -Math.sin(a) * r); }
+  const waves = normalOf(paint(256, (g, s) => { g.fillStyle = '#777'; g.fillRect(0, 0, s, s); blotches(g, s, 130, ['255,255,255', '0,0,0'], 10, 42, 0.32); }), 1.6);
+  const mat = new THREE.MeshStandardMaterial({ color: '#030506', roughness: 0.09, metalness: 0 });
+  mat.onBeforeCompile = s => {
+    Object.assign(s.uniforms, { uTime: TIME, uWaves: { value: waves }, uHead: HEAD, uMoon: { value: MOON_DIR }, uSky: { value: FOG } });
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vAt;').replace('#include <project_vertex>', '#include <project_vertex>\nvAt=(modelMatrix*vec4(transformed,1.)).xyz;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uTime;uniform sampler2D uWaves;uniform vec3 uHead,uMoon,uSky;varying vec3 vAt;')
+      .replace('#include <normal_fragment_maps>', `
+        vec2 w = (texture2D(uWaves, vAt.xz * .16 + uTime * vec2(.011, .007)).xy + texture2D(uWaves, vAt.xz * .37 - uTime * vec2(.013, .017)).xy - 1.) * .17;
+        vec2 away = vAt.xz - uHead.xy; float far = length(away); w += away / max(far, .05) * sin(far * 9. - uTime * 5.) * exp(-far * .55) * .2 * uHead.z;
+        vec3 up = normalize(vec3(w.x, 1., w.y)); normal = normalize((viewMatrix * vec4(up, 0.)).xyz);`)
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directSpecular = min(reflectedLight.directSpecular, vec3(.55));')
+      .replace('#include <emissivemap_fragment>', `
+        vec3 look = normalize(vAt - cameraPosition), bounce = reflect(look, up); float skim = pow(1. - max(0., -dot(look, up)), 4.);
+        totalEmissiveRadiance += uSky * (.25 + skim * 1.3);
+        // The moon lies on the water as a broken path of light.
+        vec2 m = normalize(uMoon.xz); float side = abs(m.x * bounce.z - m.y * bounce.x), facing = step(0., dot(m, bounce.xz)), disc = smoothstep(.05, .03, length(vec2(side, bounce.y - .2)));
+        float trail = smoothstep(.075, .0, side) * smoothstep(.02, .1, bounce.y) * smoothstep(.55, .2, bounce.y);
+        totalEmissiveRadiance += vec3(.5, .6, .74) * facing * (disc * .5 + trail * .1);`);
+  };
+  const water = new THREE.Mesh(new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2), mat); water.position.set(POND.x, WATER, POND.z); scene.add(water);
+
+  // The jetty: some boards are gone.
+  const wood = []; for (let i = 0; i < 21; i++) { if (i === 5 || i === 13) continue; wood.push(box(1.5 + range(-0.08, 0.08), 0.05, 0.25, range(-0.03, 0.03), 0.18 + range(-0.008, 0.008), 3.75 + i * 0.29, 0, range(-0.03, 0.03), range(-0.012, 0.012))); }
+  for (const s of [-1, 1]) { wood.push(box(0.09, 0.1, 6.1, s * 0.55, 0.1, 6.65)); for (const z of [3.8, 5.8, 7.8]) wood.push(rod(0.055, 0.065, 2.3, 8, s * 0.72, -0.5 + (z === 3.8 && s > 0 ? 0.42 : 0), z, range(-0.05, 0.05), 0, range(-0.05, 0.05))); }
+  const jetty = new THREE.Mesh(boxUV(merge(wood), 1.1), M.wood); jetty.position.set(POND.x, 0, POND.z); jetty.castShadow = jetty.receiveShadow = true; scene.add(jetty);
+
+  const ring = (gap0, gap1, n, make) => { const out = []; for (let i = 0; i < n; i++) { const a = rnd() * 6.283, r = pondRadius(a) + range(gap0, gap1), x = POND.x + Math.cos(a) * r, z = POND.z + Math.sin(a) * r; if (Math.abs(x - POND.x) < 1.5 && z > POND.z) continue; out.push(make(x, z)); } return out; };
+  const blades = []; for (let i = 0; i < 9; i++) { const a = i * 0.7, r = range(0.01, 0.13), h = range(0.8, 1.5), l = range(0.05, 0.3), x = Math.cos(a) * r, z = Math.sin(a) * r; blades.push(tube([new THREE.Vector3(x, -0.4, z), new THREE.Vector3(x + Math.cos(a) * l * 0.3, h * 0.6, z + Math.sin(a) * l * 0.3), new THREE.Vector3(x + Math.cos(a) * l, h, z + Math.sin(a) * l)], [0.008, 0.007, 0.001], 3)); if (i % 3 === 0) blades.push(tube([new THREE.Vector3(x, -0.4, z), new THREE.Vector3(x, h + 0.1, z), new THREE.Vector3(x, h + 0.12, z), new THREE.Vector3(x, h + 0.29, z), new THREE.Vector3(x, h + 0.31, z)], [0.005, 0.005, 0.02, 0.02, 0.004], 6)); }
+  scatter(merge(blades), new THREE.MeshLambertMaterial({ color: '#5d5636' }), ring(-1.3, 0.4, 210, (x, z) => ({ x, z, ry: rnd() * 6, s: range(0.7, 1.25) })), { receive: false });
+  scatter(new THREE.CircleGeometry(0.2, 14, 0.3, 5.7).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#2c3a22', roughness: 0.5, side: THREE.DoubleSide }), ring(-3.8, -1.2, 60, (x, z) => ({ x, z, y: WATER + 0.012, ry: rnd() * 6, s: range(0.5, 1.3) })), { cast: false });
+  scatter(new THREE.IcosahedronGeometry(0.3, 1), M.stone, ring(-0.9, 0.7, 46, (x, z) => ({ x, z, ry: rnd() * 6, rx: rnd() * 3, s: range(0.35, 1.3), sy: 0.6 })));
+}
 
 
 /* ============================================================================
@@ -690,7 +855,8 @@ function moveMist(p, dt) { for (const s of mist) { s.home.x += s.home.v * dt; co
    ========================================================================== */
 const player = new THREE.Group(), J = {}; scene.add(player);
 {
-  const cloth = (c, r = 0.95) => new THREE.MeshStandardMaterial({ color: c, roughness: r }), coat = cloth('#3c4238'), dark = cloth('#23262c'), boot = cloth('#1c1815', 0.7), skin = cloth('#a77f66', 0.7), pack = cloth('#4a3a2a'), metal = new THREE.MeshStandardMaterial({ color: '#24272a', roughness: 0.4, metalness: 0.4 });
+  const weave = paint(256, (g, s) => { g.fillStyle = '#c4c4c4'; g.fillRect(0, 0, s, s); for (let y = 0; y < s; y += 4) for (let x = 0; x < s; x += 4) { const v = 150 + ((x + y) / 4 % 2) * 60 + rnd() * 40; g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(x, y, 3, 3); } blotches(g, s, 46, ['70,64,56', '235,235,230', '40,38,34'], 14, 60, 0.3); }, { repeat: 2 }), weaveN = normalOf(weave, 0.28); weaveN.repeat.set(2, 2);
+  const cloth = (c, r = 0.95) => new THREE.MeshStandardMaterial({ color: c, roughness: r, map: weave, normalMap: weaveN }), coat = cloth('#66705a'), dark = cloth('#3d434e'), boot = cloth('#38302a', 0.6), skin = new THREE.MeshStandardMaterial({ color: '#a77f66', roughness: 0.7 }), pack = cloth('#7a6146'), metal = new THREE.MeshStandardMaterial({ color: '#24272a', roughness: 0.4, metalness: 0.4 });
   const mesh = (geo, mat, parent, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.receiveShadow = false; parent.add(m); return m; }, joint = (parent, x, y, z) => { const g = new THREE.Group(); g.position.set(x, y, z); parent.add(g); return g; }, limb = (r, l) => new THREE.CapsuleGeometry(r, l, 5, 12);
   J.hips = joint(player, 0, 0.93, 0); mesh(limb(0.145, 0.08).scale(1.12, 1, 0.86), dark, J.hips, 0, -0.02);
   for (const [k, s] of [['L', -1], ['R', 1]]) {
@@ -699,16 +865,20 @@ const player = new THREE.Group(), J = {}; scene.add(player);
     const foot = J['foot' + k] = joint(shin, 0, -0.41, 0); mesh(limb(0.068, 0.12), boot, foot, 0, 0.06); mesh(limb(0.052, 0.17).rotateX(Math.PI / 2).scale(1, 0.85, 1), boot, foot, 0, -0.015, -0.065);
   }
   J.torso = joint(J.hips, 0, 0.06, 0);
-  mesh(new THREE.LatheGeometry([[0.2, -0.2], [0.185, -0.05], [0.168, 0.1], [0.185, 0.28], [0.195, 0.4], [0.165, 0.49], [0.08, 0.55], [0, 0.56]].map(q => new THREE.Vector2(...q)), 20).scale(1.12, 1, 0.76), coat, J.torso);
+  { // A coat with creases, and a skirt that flares over the hips
+    const g = new THREE.LatheGeometry(new THREE.SplineCurve([[0.235, -0.36], [0.215, -0.2], [0.178, 0.04], [0.172, 0.14], [0.186, 0.3], [0.188, 0.4], [0.15, 0.49], [0.075, 0.55], [0.05, 0.6]].map(q => new THREE.Vector2(...q))).getPoints(40), 48), p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), a = Math.atan2(x, z), k = 1 + Math.sin(a * 7 + y * 9) * 0.012 + Math.sin(a * 12) * 0.035 * smooth(0.05, -0.3, y) + Math.sin(y * 46 + Math.sin(a * 3) * 2) * 0.008 * smooth(0.3, 0.05, Math.abs(y - 0.12)); p.setX(i, x * k * 1.13); p.setZ(i, z * k * 0.78); } g.computeVertexNormals(); mesh(g, coat, J.torso);
+    for (const s of [-1, 1]) mesh(new THREE.SphereGeometry(0.078, 14, 12).scale(1, 0.95, 0.95), coat, J.torso, s * 0.183, 0.44, 0);
+  }
   mesh(new THREE.TorusGeometry(0.17, 0.018, 6, 20).rotateX(Math.PI / 2).scale(1.13, 1, 0.8), boot, J.torso, 0, 0.06);
   const bag = mesh(new THREE.CapsuleGeometry(0.13, 0.2, 5, 12).scale(1.1, 1, 0.62), pack, J.torso, 0, 0.27, 0.19); mesh(new THREE.CapsuleGeometry(0.055, 0.2, 4, 10).rotateZ(Math.PI / 2), coat, bag, 0, 0.2, 0.0);
   for (const s of [-1, 1]) mesh(new THREE.TorusGeometry(0.155, 0.017, 5, 16).rotateY(Math.PI / 2).scale(1, 1.1, 1.05), pack, J.torso, s * 0.115, 0.36, 0.01);
   J.head = joint(J.torso, 0, 0.55, 0);
   mesh(new THREE.CapsuleGeometry(0.052, 0.07, 4, 10), skin, J.head, 0, 0.02); mesh(new THREE.SphereGeometry(0.098, 18, 14).scale(0.92, 1.18, 1), skin, J.head, 0, 0.145, -0.02);
-  mesh(new THREE.SphereGeometry(0.128, 20, 16, 0, Math.PI * 2, 0, 2.2).rotateX(0.62).scale(0.98, 1.12, 1.06), coat, J.head, 0, 0.15, 0.012); mesh(new THREE.TorusGeometry(0.1, 0.045, 8, 18).rotateX(Math.PI / 2 - 0.2), coat, J.head, 0, 0.02, 0.015);
+  mesh(new THREE.SphereGeometry(0.124, 28, 20, 0, Math.PI * 2, 0, 2.2).rotateX(0.62).scale(0.93, 1.14, 1.05), coat, J.head, 0, 0.145, 0.012); mesh(new THREE.ConeGeometry(0.06, 0.13, 14).rotateX(1.95), coat, J.head, 0, 0.15, 0.13); mesh(new THREE.TorusGeometry(0.092, 0.036, 10, 22).rotateX(Math.PI / 2 - 0.2), coat, J.head, 0, 0.02, 0.015);
   for (const [k, s] of [['L', -1], ['R', 1]]) {
-    const up = J['arm' + k] = joint(J.torso, s * 0.225, 0.45, 0); mesh(limb(0.06, 0.22), coat, up, 0, -0.13);
-    const low = J['fore' + k] = joint(up, 0, -0.29, 0); mesh(limb(0.05, 0.19), coat, low, 0, -0.12); mesh(new THREE.SphereGeometry(0.045, 12, 10).scale(0.85, 1.2, 1), skin, low, 0, -0.275);
+    const up = J['arm' + k] = joint(J.torso, s * 0.205, 0.45, 0); mesh(tube([[0, 0.03, 0], [s * 0.012, -0.05, 0], [s * 0.008, -0.16, 0], [0, -0.24, 0.004], [0, -0.3, 0]].map(q => new THREE.Vector3(...q)), [0.05, 0.064, 0.058, 0.052, 0.055], 14), coat, up);
+    const low = J['fore' + k] = joint(up, 0, -0.29, 0); mesh(tube([[0, 0.02, 0], [0, -0.03, 0.004], [0, -0.12, 0], [0, -0.21, 0], [0, -0.245, 0]].map(q => new THREE.Vector3(...q)), [0.046, 0.053, 0.05, 0.042, 0.047], 14), coat, low); mesh(new THREE.SphereGeometry(0.045, 12, 10).scale(0.85, 1.2, 1), skin, low, 0, -0.275);
   }
   const torch = joint(J.foreR, 0, -0.29, -0.01);
   mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.17, 12), metal, torch, 0, -0.03); mesh(new THREE.CylinderGeometry(0.021, 0.036, 0.06, 14), metal, torch, 0, -0.14);
@@ -723,7 +893,7 @@ const cookie = paint(256, g => {
   g.fillStyle = f; g.fillRect(0, 0, 256, 256); g.strokeStyle = 'rgba(0,0,0,.1)'; for (let i = 0; i < 5; i++) { g.lineWidth = range(1, 4); g.beginPath(); g.arc(128 + range(-4, 4), 128 + range(-4, 4), range(24, 108), 0, 7); g.stroke(); }
 });
 cookie.wrapS = cookie.wrapT = THREE.ClampToEdgeWrapping;
-const BEAM = 0.46, torchLight = new THREE.SpotLight('#ffeccb', 0, 48, BEAM, 0.45, 1.35);
+const BEAM = 0.46, torchLight = new THREE.SpotLight('#ffeccb', 0, 48, BEAM, 0.45, 0.9);
 torchLight.map = cookie; torchLight.castShadow = true; torchLight.shadow.mapSize.set(1024, 1024); torchLight.shadow.camera.near = 0.25; torchLight.shadow.camera.far = 40; torchLight.shadow.bias = -0.0006; torchLight.shadow.normalBias = 0.03; torchLight.shadow.radius = 3;
 scene.add(torchLight, torchLight.target);
 const coneMat = new THREE.ShaderMaterial({
@@ -735,63 +905,301 @@ const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.03, Math.tan(BEAM * 0.6
 
 
 /* ============================================================================
-   THE SHADOW FIGURE
+   THE DEAD: shared pieces
    ========================================================================== */
-const figure = { group: new THREE.Group(), state: 'away', timer: 14, age: 0, fade: 0 };
-{
-  const g = merge([
-    new THREE.LatheGeometry([[0.34, 0], [0.27, 0.35], [0.2, 0.9], [0.17, 1.2], [0.21, 1.55], [0.2, 1.68], [0.07, 1.78], [0.055, 1.88]].map(q => new THREE.Vector2(...q)), 14).scale(1, 1, 0.65),
-    put(new THREE.SphereGeometry(0.115, 14, 12), 0.015, 1.98, 0.03, 0, 0, 0.2, 0.85, 1.35, 1),
-    ...[-1, 1].flatMap(s => [tube([new THREE.Vector3(s * 0.18, 1.64, 0), new THREE.Vector3(s * 0.29, 1.2, 0.03), new THREE.Vector3(s * 0.27, 0.72, 0.1)], [0.06, 0.042, 0.03], 7), ...[-1, 0, 1].map(f => tube([new THREE.Vector3(s * 0.27, 0.74, 0.1), new THREE.Vector3(s * 0.27 + f * 0.03, 0.6, 0.12), new THREE.Vector3(s * 0.26 + f * 0.045, 0.48, 0.1)], [0.013, 0.01, 0.003], 4))])
-  ]);
-  figure.mat = new THREE.ShaderMaterial({
-    transparent: true, uniforms: { uFade: { value: 0 }, uGone: { value: 0 }, uTime: TIME, uFog: { value: FOG } },
-    vertexShader: 'uniform float uGone,uTime;varying vec3 vP,vN,vV;void main(){vP=position;vec3 p=position;p.x+=sin(p.y*9.+uTime*2.)*(.012+uGone*.25);p.y+=uGone*p.y*.35;p.z+=sin(p.y*13.+uTime*3.)*uGone*.2;vec4 mv=modelViewMatrix*vec4(p,1.);vN=normalMatrix*normal;vV=-mv.xyz;gl_Position=projectionMatrix*mv;}',
-    fragmentShader: `uniform float uFade,uGone,uTime;uniform vec3 uFog;varying vec3 vP,vN,vV;
-      float h(vec3 p){return fract(sin(dot(floor(p),vec3(12.98,78.23,37.71)))*43758.5);}
-      void main(){ if(h(vP*34.)<uGone*1.1) discard; float rim=pow(1.-abs(dot(normalize(vN),normalize(vV))),3.);
-        vec3 c=vec3(.0006)+uFog*rim*1.1; float eyes=smoothstep(.02,.008,length(vec2(abs(vP.x-.015)-.036,vP.y-2.0)))*step(.05,vP.z); c+=vec3(.5,.55,.6)*eyes*(.7+.3*sin(uTime*3.));
-        gl_FragColor=vec4(c,uFade*smoothstep(0.,.35,vP.y));
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`
-  });
-  figure.mesh = new THREE.Mesh(g, figure.mat); figure.mesh.renderOrder = 3; figure.mesh.scale.setScalar(1.12); figure.mesh.frustumCulled = false;
-  // A paler patch of fog behind it, so that the outline can be read.
-  figure.haze = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: '#5a739f', transparent: true, opacity: 0, fog: false, depthWrite: false })); figure.haze.scale.set(6.5, 6, 1); figure.haze.renderOrder = 2;
-  figure.group.add(figure.mesh); scene.add(figure.group, figure.haze); figure.group.visible = figure.haze.visible = false;
-}
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const between = ([a, b]) => a + Math.random() * (b - a);
+const ground2 = (x, z) => Math.max(groundHeight(x, z), pondGap(x, z) < -0.8 ? WATER : -9);
+const distanceTo = o => Math.hypot(o.x - me.x, o.z - me.z);
+/** Left or right of the listener, for stereo. */
+const panOf = o => { const a = wrapAngle(Math.atan2(-(o.x - me.x), -(o.z - me.z)) - cam.yaw); return -Math.sin(a) * 0.9; };
 /** Does the shed stand between two points? */
 function shedBetween(a, b) { for (let i = 1; i < 24; i++) { const k = i / 24, x = a.x + (b.x - a.x) * k, z = a.z + (b.z - a.z) * k; if (Math.abs(x - SHED.x) < 2.7 && Math.abs(z - SHED.z) < 2.3) return true; } return false; }
+const probe = V(0, 0, 0);
+/** Is the flashlight on this spot? */
+function beamOn(x, y, z, angle = BEAM * 0.8, far = 40) { if (!torch.on || torch.power < 0.35) return false; probe.set(x, y, z).sub(torchLight.position); const d = probe.length(); return d < far && probe.normalize().dot(torch.dir) > Math.cos(angle) && !shedBetween(torchLight.position, { x, z }); }
+/** Is it anywhere in the picture? */
+function inView(x, y, z, margin = 1.12) { probe.set(x, y, z).project(camera); return probe.z < 1 && Math.abs(probe.x) < margin && Math.abs(probe.y) < margin + 0.25; }
+const freeSpot = (x, z, r = 0.5) => Math.abs(x) < H - 3 && Math.abs(z) < H - 3 && pondGap(x, z) > 1 && Math.hypot(x - SHED.x, z - SHED.z) > 5 && ![...nearby(x, z)].some(c => Math.hypot(c.x - x, c.z - z) < c.r + r) && !walls.some(w => x > w.x0 - r && x < w.x1 + r && z > w.z0 - r && z < w.z1 + r);
+const fear = { now: 0, want: 0, feel(v) { this.want = Math.max(this.want, v); }, jump(v) { this.now = Math.max(this.now, v); } };
+
+const boneTex = paint(256, (g, s) => { g.fillStyle = '#b5a88a'; g.fillRect(0, 0, s, s); blotches(g, s, 80, ['84,68,46', '206,196,168', '58,46,32'], 8, 40, 0.4); for (let i = 0; i < 40; i++) { g.strokeStyle = 'rgba(48,36,24,.5)'; g.lineWidth = range(0.5, 1.4); let x = rnd() * s, y = rnd() * s; g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 4; k++) g.lineTo(x += range(-9, 9), y += range(4, 14)); g.stroke(); } grain(g, s, s, 24); });
+const boneMat = new THREE.MeshStandardMaterial({ map: boneTex, normalMap: normalOf(boneTex, 1.5), roughness: 0.72 }), hollow = new THREE.MeshBasicMaterial({ color: '#010101' });
+/** A bone with thicker ends. */
+function bone(a, b, r) { const at = k => a.clone().lerp(b, k); return tube([a, at(0.1), at(0.24), at(0.76), at(0.9), b], [r * 1.25, r * 1.6, r * 0.9, r * 0.85, r * 1.5, r * 1.1], 6); }
+const skullGeo = boxUV(merge([
+  put(new THREE.SphereGeometry(0.1, 20, 16), 0, 0.045, -0.012, 0, 0, 0, 0.84, 0.95, 1.08), put(new THREE.SphereGeometry(0.06, 14, 10), 0, -0.04, 0.05, 0, 0, 0, 0.95, 0.85, 0.75),
+  ...[-1, 1].map(s => tube([V(s * 0.034, 0.045, 0.092), V(s * 0.068, 0.03, 0.07), V(s * 0.072, -0.008, 0.055), V(s * 0.05, -0.024, 0.076)], [0.01, 0.012, 0.013, 0.01], 6)),
+  tube([V(-0.068, 0, 0), V(-0.062, -0.085, 0.015), V(-0.035, -0.118, 0.07), V(0, -0.124, 0.085), V(0.035, -0.118, 0.07), V(0.062, -0.085, 0.015), V(0.068, 0, 0)], [0.012, 0.014, 0.016, 0.018, 0.016, 0.014, 0.012], 6),
+  ...Array.from({ length: 16 }, (_, i) => { const a = (i % 8 - 3.5) * 0.24; return box(0.009, 0.018, 0.008, Math.sin(a) * 0.05, i < 8 ? -0.077 : -0.1, 0.046 + Math.cos(a) * 0.045, 0, a); })
+]), 0.35);
+const skullHoles = merge([...[-1, 1].map(s => put(new THREE.SphereGeometry(0.025, 10, 8), s * 0.035, 0.014, 0.079, 0, 0, s * 0.25, 1.05, 0.95, 0.8)), put(new THREE.ConeGeometry(0.013, 0.034, 5), 0, -0.022, 0.097), box(0.074, 0.02, 0.05, 0, -0.088, 0.045)]);
+
+
+/* ============================================================================
+   SKELETONS: some lean against their stones, some hands reach out of the soil
+   ========================================================================== */
+const skeletons = [];
+{
+  const parts = [bone(V(-0.13, 0.13, 0.27), V(0.13, 0.13, 0.27), 0.034), put(new THREE.TorusGeometry(0.085, 0.024, 6, 14), 0, 0.14, 0.3, 0.9, 0, 0, 1.25, 0.9, 1)];
+  const spine = k => V(Math.sin(k * 3) * 0.012, 0.14 + k * 0.56, 0.27 - Math.sin(k * 1.5) * 0.12);
+  for (let i = 0; i < 13; i++) { const p = spine(i / 12); parts.push(put(new THREE.SphereGeometry(0.023, 7, 5), p.x, p.y, p.z, 0, 0, 0, 1, 0.62, 1), box(0.012, 0.012, 0.045, p.x, p.y, p.z - 0.024)); }
+  for (let i = 0; i < 8; i++) { if (i === 5) continue; const p = spine(0.42 + i * 0.066), w = 0.105 + Math.sin(i / 7 * 2.6) * 0.035; for (const s of [-1, 1]) { if (i === 2 && s > 0) continue; parts.push(tube([p.clone(), V(s * w * 0.8, p.y + 0.012, p.z - 0.01), V(s * w * 1.12, p.y - 0.02, p.z + 0.07), V(s * w * 0.75, p.y - 0.05, p.z + 0.145), V(s * 0.02, p.y - 0.045, p.z + 0.165)], [0.007, 0.008, 0.009, 0.008, 0.006], 5)); } }
+  parts.push(bone(V(0, 0.44, 0.35), V(0, 0.63, 0.31), 0.012));
+  for (const s of [-1, 1]) {
+    parts.push(bone(V(s * 0.02, 0.66, 0.24), V(s * 0.17, 0.665, 0.17), 0.009), put(new THREE.SphereGeometry(0.055, 8, 6), s * 0.125, 0.57, 0.12, 0, 0, s * 0.4, 0.9, 1.25, 0.25));
+    const knee = s < 0 ? V(-0.16, 0.36, 0.62) : V(0.15, 0.11, 0.74), ankle = s < 0 ? V(-0.13, 0.06, 0.9) : V(0.21, 0.05, 1.18), elbow = V(s * 0.27, 0.36, 0.2), wrist = s < 0 ? V(-0.19, 0.37, 0.48) : V(0.3, 0.07, 0.42);
+    parts.push(bone(V(s * 0.1, 0.13, 0.29), knee, 0.019), bone(knee, ankle, 0.015), bone(knee.clone().add(V(0.022, -0.01, 0)), ankle.clone().add(V(0.02, 0, 0)), 0.007), put(new THREE.SphereGeometry(0.026, 7, 6), knee.x, knee.y + 0.015, knee.z + 0.015), bone(V(s * 0.18, 0.64, 0.16), elbow, 0.014), bone(elbow, wrist, 0.009), bone(elbow.clone().add(V(0.015, 0, 0)), wrist.clone().add(V(0.018, 0, 0)), 0.008));
+    for (let f = 0; f < 5; f++) { const a = (f - 2) * 0.014, d = s < 0 ? -0.035 : -0.012; parts.push(bone(wrist, V(wrist.x + a, wrist.y + d * 0.3, wrist.z + 0.07), 0.005), bone(V(wrist.x + a, wrist.y + d * 0.3, wrist.z + 0.07), V(wrist.x + a * 1.5, wrist.y + d * 1.3, wrist.z + 0.115), 0.0045), bone(ankle, V(ankle.x + a * 1.3, ankle.y + 0.07 - f * 0.004, ankle.z + 0.09), 0.006)); }
+  }
+  const body = boxUV(merge(parts), 0.4);
+  for (const g of seats) {
+    const group = new THREE.Group(), b = new THREE.Mesh(body, boneMat), head = new THREE.Group(); b.castShadow = true; b.receiveShadow = true;
+    const skull = new THREE.Mesh(skullGeo, boneMat); skull.castShadow = true; head.add(skull, new THREE.Mesh(skullHoles, hollow)); head.position.set(0, 0.8, 0.2); head.rotation.set(0.45, 0, 0.18);
+    group.add(b, head); group.position.set(g.x, groundHeight(g.x, g.z + 0.5) - 0.03, g.z + 0.04); group.rotation.y = g.ry; group.scale.setScalar(1.08); scene.add(group); skeletons.push({ x: g.x, z: g.z + 0.3, group, head, yaw: 0, look: 0, told: false });
+  }
+  const fingers = [];
+  for (const s of [-1, 1]) fingers.push(bone(V(s * 0.02, -0.5, 0), V(s * 0.017, 0.1, 0), 0.012));
+  for (let f = 0; f < 5; f++) { const x = (f - 2) * 0.024, l = [0.7, 0.95, 1.05, 0.98, 0.78][f], y = f ? 0.215 : 0.17, a = V(x * 0.5, 0.115, 0), b = V(x * (f ? 1 : 1.5), y, 0.008), c = V(x * (f ? 1.35 : 2.3), y + 0.05 * l, 0.022), d = V(x * (f ? 1.5 : 2.5), y + 0.078 * l, 0.05), e = V(x * (f ? 1.5 : 2.4), y + 0.082 * l, 0.075); fingers.push(bone(a, b, 0.007), bone(b, c, 0.0065), bone(c, d, 0.0055), bone(d, e, 0.0045)); }
+  const mat = boneMat.clone();
+  mat.onBeforeCompile = s => {
+    s.uniforms.uTime = TIME; s.uniforms.uMe = ME;
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform float uTime;uniform vec2 uMe;').replace('#include <begin_vertex>', `#include <begin_vertex>
+      { vec2 at = instanceMatrix[3].xz; float ph = at.x * 3.7 + at.y, near = smoothstep(9.5, 4.2, distance(at, uMe)), h = max(0., transformed.y + .2);
+        transformed.z += h * h * 1.1 * near * (.5 + .5 * sin(uTime * 2.1 + ph)); transformed.x += h * sin(uTime * 3.3 + ph) * .1 * near; transformed.y -= (1. - near) * .75; }`);
+  };
+  scatter(boxUV(merge(fingers), 0.3), mat, hands.map(q => ({ ...q, y: groundHeight(q.x, q.z) + 0.14, s: 1.12 })), { cast: false });
+  scatter(new THREE.DodecahedronGeometry(0.045), M.mound, hands.flatMap(q => Array.from({ length: 11 }, (_, i) => { const a = i * 0.57, r = range(0.07, 0.2), x = q.x + Math.cos(a) * r, z = q.z + Math.sin(a) * r; return { x, z, y: groundHeight(x, z) + 0.13 - r * 0.25, rx: rnd() * 3, ry: rnd() * 3, s: range(0.5, 1.4), sy: 0.8 }; })), { cast: false });
+}
+function moveSkeletons(dt) {
+  for (const s of skeletons) {
+    const d = distanceTo(s); s.group.visible = d < 48; if (d > 14) { s.told = false; }
+    if (d > 20) continue;
+    const near = d < 6.5, want = near ? clamp(wrapAngle(Math.atan2(me.x - s.x, me.z - s.z) - s.group.rotation.y), -1.35, 1.35) : 0;
+    if (near && !s.told) { s.told = true; playBones(panOf(s)); fear.jump(0.42); }
+    // The head turns in small, dry jerks.
+    s.look = damp(s.look, near ? 1 : 0, 2.2, dt); s.wait = (s.wait ?? 0) - dt; if (s.wait <= 0) { s.wait = 0.05 + Math.random() * 0.16; s.goal = want; } s.yaw = damp(s.yaw, s.goal ?? 0, 7, dt);
+    s.head.rotation.set(0.45 - 0.62 * s.look, s.yaw, 0.18 * (1 - s.look) + Math.sin(TIME.value * 19) * 0.012 * s.look); if (near) fear.feel(0.3);
+  }
+}
+
+
+/* ============================================================================
+   THE JINN: tall smoke with burning eyes. It follows, and flees from the light.
+   ========================================================================== */
+const figure = { group: new THREE.Group(), state: 'away', timer: 16, age: 0, fade: 0, x: 0, z: 0 };
+{
+  const profile = new THREE.SplineCurve([[0.03, 0], [0.1, 0.3], [0.2, 0.75], [0.17, 1.2], [0.2, 1.6], [0.33, 1.98], [0.27, 2.12], [0.085, 2.2], [0.075, 2.27]].map(q => new THREE.Vector2(...q))).getPoints(44);
+  const arm = s => { const w = V(s * 0.5, 0.85, 0.2), out = [tube([V(s * 0.28, 2.02, 0), V(s * 0.44, 1.72, -0.03), V(s * 0.5, 1.4, 0.03), V(s * 0.51, 1.1, 0.12), w], [0.085, 0.06, 0.045, 0.04, 0.036], 8)]; for (let f = -1.5; f <= 1.5; f++) out.push(tube([w, V(s * 0.5 + f * 0.035, 0.68, 0.25), V(s * 0.49 + f * 0.06, 0.5, 0.24), V(s * 0.47 + f * 0.065, 0.37, 0.19)], [0.017, 0.014, 0.01, 0.002], 5)); return out; };
+  const horn = s => tube([V(s * 0.05, 2.5, 0), V(s * 0.13, 2.6, -0.02), V(s * 0.16, 2.74, -0.05), V(s * 0.13, 2.86, -0.03)], [0.03, 0.024, 0.014, 0.002], 6);
+  const geo = merge([new THREE.LatheGeometry(profile, 20).scale(1, 1, 0.62), put(new THREE.SphereGeometry(0.125, 18, 14), 0, 2.4, 0.03, 0.15, 0, 0, 0.84, 1.3, 0.98), ...arm(-1), ...arm(1), horn(-1), horn(1)]);
+  figure.mat = new THREE.ShaderMaterial({
+    transparent: true, uniforms: { uFade: { value: 0 }, uGone: { value: 0 }, uTime: TIME, uFog: { value: FOG } },
+    vertexShader: 'uniform float uGone,uTime;varying vec3 vP,vN,vV;void main(){vP=position;vec3 p=position;float loose=smoothstep(1.6,0.,p.y);p.x+=sin(p.y*4.+uTime*1.7)*(.015+loose*.12+uGone*.3);p.z+=cos(p.y*3.3+uTime*1.3)*(.012+loose*.12+uGone*.3);p.y+=uGone*p.y*.3;vec4 mv=modelViewMatrix*vec4(p,1.);vN=normalMatrix*normal;vV=-mv.xyz;gl_Position=projectionMatrix*mv;}',
+    fragmentShader: `uniform float uFade,uGone,uTime;uniform vec3 uFog;varying vec3 vP,vN,vV;
+      float h(vec3 p){return fract(sin(dot(p,vec3(12.98,78.23,37.71)))*43758.5);}
+      float n(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(mix(h(i),h(i+vec3(1,0,0)),f.x),mix(h(i+vec3(0,1,0)),h(i+vec3(1,1,0)),f.x),f.y),mix(mix(h(i+vec3(0,0,1)),h(i+vec3(1,0,1)),f.x),mix(h(i+vec3(0,1,1)),h(i+vec3(1,1,1)),f.x),f.y),f.z);}
+      void main(){ float s=n(vP*6.-vec3(0.,uTime*1.4,0.))*.65+n(vP*14.-vec3(0.,uTime*2.2,0.))*.35; float a=uFade*(1.-smoothstep(.25,.75,s+uGone*1.2-smoothstep(0.,1.3,vP.y)*.55));
+        float rim=pow(1.-abs(dot(normalize(vN),normalize(vV))),2.5); vec3 c=vec3(.0008)+uFog*rim*(.4+s);
+        vec2 e=vec2(abs(vP.x)-.045,vP.y-2.42-abs(vP.x)*.28); float eye=smoothstep(.03,.008,length(e*vec2(1.,2.1)))*step(.05,vP.z); c+=vec3(5.,1.15,.1)*eye*(.75+.25*sin(uTime*13.));
+        gl_FragColor=vec4(c,max(a,eye*uFade)); }`
+  });
+  figure.mesh = new THREE.Mesh(geo, figure.mat); figure.mesh.renderOrder = 4; figure.mesh.frustumCulled = false;
+  // Smoke that keeps rolling off it
+  const n = 120, seeds = new Float32Array(n * 3).map(() => rnd()), sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(seeds, 3));
+  figure.smoke = new THREE.Points(sg, new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, uniforms: { uTime: TIME, uScale: POINT_SCALE, uFade: figure.mat.uniforms.uFade, uGone: figure.mat.uniforms.uGone, uMap: { value: smokeTex } },
+    vertexShader: 'uniform float uTime,uScale,uGone;varying float vA,vR;void main(){vec3 s=position;float k=fract(s.x+uTime*(.1+s.y*.13)),a=s.z*6.283+uTime*(.5+s.x),r=(.1+.3*s.y)*(.5+k)+uGone*1.6*s.y;vec3 p=vec3(cos(a)*r,mix(-.25,2.5,pow(k,.8))*(.45+.55*s.y),sin(a)*r);vA=sin(k*3.14);vR=s.z*6.;vec4 mv=modelViewMatrix*vec4(p,1.);gl_PointSize=(.4+.5*k)*uScale/max(-mv.z,.1);gl_Position=projectionMatrix*mv;}',
+    fragmentShader: 'uniform sampler2D uMap;uniform float uFade;varying float vA,vR;void main(){vec2 q=gl_PointCoord-.5;float c=cos(vR),s=sin(vR);q=mat2(c,-s,s,c)*q+.5;gl_FragColor=vec4(vec3(.0015,.002,.004),texture2D(uMap,q).a*vA*uFade*.5);}'
+  })); figure.smoke.frustumCulled = false; figure.smoke.renderOrder = 5;
+  const glow = figure.glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: '#ff5a14', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: 0 })); glow.scale.set(0.75, 0.38, 1); glow.position.set(0, 2.43, 0.2); glow.renderOrder = 6;
+  figure.haze = new THREE.Sprite(new THREE.SpriteMaterial({ map: smokeTex, color: '#6f8ab8', transparent: true, opacity: 0, fog: false, depthWrite: false })); figure.haze.scale.set(8, 7, 1); figure.haze.renderOrder = 2;
+  figure.group.add(figure.mesh, figure.smoke, glow); scene.add(figure.group, figure.haze); figure.group.visible = figure.haze.visible = false;
+}
 function summon() {
   for (let i = 0; i < 24; i++) {
     // Inside the picture, but outside the beam.
-    const side = Math.random() < 0.5 ? -1 : 1, a = view.yaw + side * (BEAM + 0.1 + Math.random() * 0.22), d = 17 + Math.random() * 8, x = me.x - Math.sin(a) * d, z = me.z - Math.cos(a) * d;
-    if (Math.abs(x) > H - 3 || Math.abs(z) > H - 3 || [...nearby(x, z)].some(c => Math.hypot(c.x - x, c.z - z) < c.r + 0.5) || shedBetween(me, { x, z })) continue;
-    Object.assign(figure, { state: 'watching', age: 0, fade: 0, x, z }); figure.mat.uniforms.uGone.value = 0; playFigureAppear(d); return true;
+    const side = Math.random() < 0.5 ? -1 : 1, a = view.yaw + side * (BEAM + 0.1 + Math.random() * 0.22), d = 17 + Math.random() * 7, x = me.x - Math.sin(a) * d, z = me.z - Math.cos(a) * d;
+    if (!freeSpot(x, z) || shedBetween(me, { x, z })) continue;
+    Object.assign(figure, { state: 'watching', age: 0, fade: 0, x, z }); figure.mat.uniforms.uGone.value = 0; playFigureAppear(d, panOf(figure)); return true;
   }
   return false;
 }
-const toFigure = new THREE.Vector3();
 function haunt(dt) {
   const f = figure, u = f.mat.uniforms;
   if (f.state === 'away') { f.timer -= dt; if (f.timer <= 0 && !summon()) f.timer = 2; }
   else {
-    f.age += dt; const d = Math.hypot(f.x - me.x, f.z - me.z);
+    f.age += dt; const d = distanceTo(f) || 1;
     if (f.state === 'watching') {
-      f.fade = Math.min(1, f.fade + dt * 0.8);
-      if (d > 14 && !torch.on) { f.x += (me.x - f.x) / d * dt * 0.7; f.z += (me.z - f.z) / d * dt * 0.7; }
-      toFigure.set(f.x, groundHeight(f.x, f.z) + 1.3, f.z).sub(torchLight.position); const far = toFigure.length();
-      const lit = torch.on && torch.power > 0.35 && far < 40 && toFigure.normalize().dot(torch.dir) > Math.cos(BEAM * 0.8) && !shedBetween(torchLight.position, f);
-      if (f.fade > 0.35 && (lit || d < 8)) { f.state = 'vanishing'; f.age = 0; playFigureVanish(); torch.disturb(0.7); }
-      else if (f.age > 16 || d > 36) f.state = 'leaving';
+      f.fade = Math.min(1, f.fade + dt * 0.7);
+      // It keeps after you, never quite catching up; nearer when the light is off.
+      const keep = torch.on ? 16 : 10; if (f.age > 1.5 && d > keep) { const v = Math.min(3.9, (d - keep) * 0.8 + 0.5) * dt / d; f.x += (me.x - f.x) * v; f.z += (me.z - f.z) * v; }
+      const lit = beamOn(f.x, ground2(f.x, f.z) + 1.9, f.z); fear.feel(0.3 + 0.35 * smooth(24, 9, d));
+      if (f.fade > 0.35 && (lit || d < 6)) { f.state = 'vanishing'; f.age = 0; playFigureVanish(panOf(f)); torch.disturb(0.7); fear.jump(0.75); }
+      else if (f.age > 45 || d > 42) f.state = 'leaving';
     } else if (f.state === 'leaving') { f.fade -= dt * 0.5; if (f.fade <= 0) f.state = 'done'; }
-    else if (f.state === 'vanishing') { u.uGone.value = Math.min(1, f.age / 0.5); f.fade = 1 - smooth(0.2, 0.5, f.age); if (f.age > 0.5) f.state = 'done'; }
+    else if (f.state === 'vanishing') { u.uGone.value = Math.min(1, f.age / 0.9); f.fade = 1 - smooth(0.25, 0.9, f.age); if (f.age > 0.9) f.state = 'done'; }
     if (f.state === 'done') { f.state = 'away'; f.fade = 0; f.timer = between(CONFIG.figureWait); }
   }
   const on = f.state !== 'away'; f.group.visible = f.haze.visible = on; u.uFade.value = f.fade;
-  if (on) { const y = groundHeight(f.x, f.z); f.group.position.set(f.x, y, f.z); f.group.rotation.y = Math.atan2(me.x - f.x, me.z - f.z); const d = Math.hypot(f.x - camera.position.x, f.z - camera.position.z) || 1; f.haze.position.set(f.x + (f.x - camera.position.x) / d * 1.5, y + 1.5, f.z + (f.z - camera.position.z) / d * 1.5); f.haze.material.opacity = f.fade * 0.24; }
+  if (on) { const y = ground2(f.x, f.z) + 0.4 + Math.sin(TIME.value * 1.1) * 0.1; f.group.position.set(f.x, y, f.z); f.group.rotation.y = Math.atan2(me.x - f.x, me.z - f.z); f.glow.material.opacity = f.fade * (0.5 + 0.12 * Math.sin(TIME.value * 13)); const d = Math.hypot(f.x - camera.position.x, f.z - camera.position.z) || 1; f.haze.position.set(f.x + (f.x - camera.position.x) / d * 1.6, y + 1.5, f.z + (f.z - camera.position.z) / d * 1.6); f.haze.material.opacity = f.fade * 0.3; }
+}
+
+
+/* ============================================================================
+   GHOSTS under white cloth, drifting through the fog
+   ========================================================================== */
+const ghosts = [];
+{
+  const profile = new THREE.SplineCurve([[0.001, 1.8], [0.08, 1.775], [0.118, 1.68], [0.115, 1.58], [0.13, 1.5], [0.225, 1.4], [0.25, 1.15], [0.26, 0.8], [0.33, 0.35], [0.42, 0]].map(q => new THREE.Vector2(...q))).getPoints(48), geo = new THREE.LatheGeometry(profile, 72);
+  for (let i = 0; i < 2; i++) {
+    const mat = new THREE.ShaderMaterial({
+      transparent: true, side: THREE.DoubleSide, uniforms: { uTime: TIME, uFade: { value: 0 }, uPhase: { value: i * 7.3 }, uPos: TORCH.pos, uDir: TORCH.dir, uPower: TORCH.power },
+      vertexShader: `uniform float uTime,uPhase;varying vec3 vP,vW,vV;varying float vFold;void main(){ vec3 p=position; float a=atan(p.x,p.z),low=smoothstep(1.45,0.,p.y),t=uTime+uPhase;
+        float f=sin(a*9.+sin(p.y*3.)*1.2)*.55+sin(a*17.+p.y*2.+1.)*.3; vFold=f; p.xz*=1.+f*(.02+low*.13); p.x+=sin(t*1.3+p.y*3.)*low*.1; p.z-=low*low*.5+sin(t*1.7+p.y*4.+a)*low*.06; p.y+=sin(a*5.+t)*.05*low;
+        vP=position; vec4 w=modelMatrix*vec4(p,1.); vW=w.xyz; vec4 mv=viewMatrix*w; vV=-mv.xyz; gl_Position=projectionMatrix*mv; }`,
+      fragmentShader: `uniform float uFade,uPower,uTime;uniform vec3 uPos,uDir;varying vec3 vP,vW,vV;varying float vFold;
+        void main(){ vec3 n=normalize(cross(dFdx(vW),dFdy(vW))); vec3 l=vW-uPos; float d=length(l); l/=d; float spot=smoothstep(.89,.97,dot(l,uDir))*uPower*exp(-d*.06);
+          float shade=.5+.5*abs(dot(n,l)); vec3 c=vec3(.5,.6,.78)*(.1+.05*vFold+.06*max(0.,n.y))+vec3(1.,.93,.8)*spot*.55*shade;
+          vec2 q=vec2(abs(vP.x)-.042,vP.y-1.665); float holes=smoothstep(.034,.016,length(q*vec2(1.,.72)))+smoothstep(.034,.014,length(vec2(vP.x*1.1,(vP.y-1.565)*.55))); c*=1.-.96*clamp(holes,0.,1.)*step(0.,vP.z);
+          gl_FragColor=vec4(c,uFade*.86*smoothstep(0.,.6,vP.y+.05)*exp(-pow(length(vV)*.028,2.))); }`
+    });
+    const mesh = new THREE.Mesh(geo, mat); mesh.renderOrder = 3; mesh.visible = false; mesh.scale.setScalar(1.04); scene.add(mesh); ghosts.push({ mesh, mat, x: 0, z: 0, a: 0, fade: 0, timer: 6 + i * 13, state: 'away', lit: 0 });
+  }
+}
+function moveGhosts(dt) {
+  const t = TIME.value;
+  for (const g of ghosts) {
+    if (g.state === 'away') { g.timer -= dt; if (g.timer <= 0) { const a = cam.yaw + (Math.random() - 0.5) * 2, d = 15 + Math.random() * 9, x = me.x - Math.sin(a) * d, z = me.z - Math.cos(a) * d; if (Math.abs(x) < H - 6 && Math.abs(z) < H - 6 && Math.hypot(x - SHED.x, z - SHED.z) > 6) Object.assign(g, { state: 'here', x, z, a: a + (Math.random() < 0.5 ? 1.4 : -1.4), life: 24 + Math.random() * 18, lit: 0 }); else g.timer = 1; } g.mesh.visible = false; continue; }
+    const d = distanceTo(g); g.life -= dt; g.a += Math.sin(t * 0.23 + g.timer) * 0.25 * dt; g.x -= Math.sin(g.a) * 0.75 * dt; g.z -= Math.cos(g.a) * 0.75 * dt;
+    if (beamOn(g.x, ground2(g.x, g.z) + 1.4, g.z)) g.lit += dt;
+    const gone = g.life < 0 || d < 5.5 || g.lit > 3 || d > 38; if (gone && !g.told && d < 7) { g.told = true; playWhisper(panOf(g), 1.8); fear.jump(0.6); }
+    g.fade = clamp(g.fade + (gone ? -0.7 : 0.45) * dt, 0, 1); if (gone && g.fade <= 0) { g.state = 'away'; g.told = false; g.timer = 10 + Math.random() * 20; continue; }
+    fear.feel(0.22 * g.fade * smooth(26, 8, d)); g.mesh.visible = true; g.mat.uniforms.uFade.value = g.fade; g.mesh.position.set(g.x, ground2(g.x, g.z) + 0.28 + Math.sin(t * 0.8 + g.timer) * 0.12, g.z);
+    // When you light it up, it turns to face you.
+    const face = g.lit > 0.4 ? Math.atan2(me.x - g.x, me.z - g.z) : g.a + Math.PI; g.turn = (g.turn ?? face) + wrapAngle(face - (g.turn ?? face)) * (1 - Math.exp(-3 * dt)); g.mesh.rotation.y = g.turn;
+  }
+}
+
+
+/* ============================================================================
+   A FACE AND HAIR, for the one in the tree and the one in the pond
+   ========================================================================== */
+function faceMaterial(kind) {
+  const map = paint(256, (g, s) => {
+    g.fillStyle = kind === 'wet' ? '#8b9a98' : '#b9b4a8'; g.fillRect(0, 0, s, s); blotches(g, s, 40, kind === 'wet' ? ['62,82,84', '120,134,130', '70,64,80'] : ['120,112,104', '205,200,190', '110,92,98'], 10, 44, 0.35);
+    g.strokeStyle = 'rgba(58,52,78,.4)'; for (let i = 0; i < 26; i++) { g.lineWidth = range(0.5, 1.6); let x = rnd() * s, y = rnd() * s; g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 5; k++) g.lineTo(x += range(-14, 14), y += range(-12, 12)); g.stroke(); }
+    for (const x of [88, 168]) { const f = g.createRadialGradient(x, 116, 5, x, 118, 36); f.addColorStop(0, 'rgba(2,2,4,1)'); f.addColorStop(0.55, 'rgba(6,5,9,.95)'); f.addColorStop(1, 'rgba(20,16,22,0)'); g.fillStyle = f; g.fillRect(x - 40, 76, 80, 84); g.fillStyle = kind === 'wet' ? '#d5dcd6' : '#e8e4da'; g.beginPath(); g.arc(x, 118, kind === 'wet' ? 10 : 5, 0, 7); g.fill(); if (kind === 'wet') { g.fillStyle = '#5c6b6b'; g.beginPath(); g.arc(x, 118, 3, 0, 7); g.fill(); } }
+    g.fillStyle = 'rgba(30,24,28,.5)'; g.fillRect(118, 140, 5, 16); g.fillRect(134, 140, 5, 16);
+    // A mouth that is too wide
+    g.fillStyle = '#050304'; g.beginPath(); g.moveTo(66, 172); g.quadraticCurveTo(128, 206, 190, 172); g.quadraticCurveTo(128, 236, 66, 172); g.fill(); g.fillStyle = 'rgba(178,168,140,.8)'; for (let i = 0; i < 12; i++) g.fillRect(84 + i * 7.6, 187 + Math.sin(i / 11 * 3.14) * 8, 5, 8);
+  });
+  return new THREE.MeshStandardMaterial({ map, color: '#777777', roughness: kind === 'wet' ? 0.5 : 0.75, emissive: '#ffffff', emissiveMap: map, emissiveIntensity: kind === 'wet' ? 0.13 : 0.02, transparent: true });
+}
+function headGeo(r = 0.105) { const g = new THREE.SphereGeometry(r, 24, 20).scale(0.86, 1.18, 0.98), p = g.attributes.position, uv = g.attributes.uv; for (let i = 0; i < p.count; i++) { const z = p.getZ(i); uv.setXY(i, p.getX(i) / (r * 1.9) + 0.5, z < 0 ? 0.97 : p.getY(i) / (r * 2.5) + 0.5); } return g; }
+function hairGeo(length, { count = 120, wet = 0 } = {}) {
+  const out = [put(new THREE.SphereGeometry(0.114, 18, 12, 0, Math.PI * 2, 0, 1.75), 0, 0.012, -0.014, -0.42, 0, 0, 0.93, 1.16, 1.03)];
+  for (let i = 0; i < count; i++) {
+    const a = 0.52 + rnd() * (Math.PI * 2 - 1.04), s = Math.sin(a), c = Math.cos(a), l = length * range(0.65, 1.1), k = range(0.98, 1.1), w = () => range(-0.02, 0.02);
+    out.push(tube([V(s * 0.05 * k, 0.122, c * 0.05 * k - 0.01), V(s * 0.1 * k, 0.06, c * 0.1 * k - 0.012), V(s * 0.115 * k + w(), -0.09, c * 0.112 * k - 0.012 + w()), V(s * 0.13 + w(), -0.09 - l * 0.5, c * 0.11 - 0.01 + w()), V(s * 0.12 + w() * 2, -0.09 - l, c * 0.1 + w() * 2)], [0.007, 0.011, 0.012, 0.009, 0.001], 4));
+  }
+  for (let i = 0; i < 4; i++) { const a = [-0.52, -0.05, 0.08, 0.5][i], s = Math.sin(a), c = Math.cos(a); out.push(tube([V(s * 0.06, 0.112, c * 0.07), V(s * 0.1, 0.04, c * 0.108), V(s * 0.105 + range(-0.01, 0.01), -0.05, c * 0.114), V(s * 0.09 + range(-0.02, 0.02), -0.14, c * 0.11)], [0.004, 0.0045, 0.004, 0.001], 4)); }
+  for (let i = 0; i < wet; i++) { const a = rnd() * 6.283, l = range(0.25, 0.75), b = a + range(-0.5, 0.5); out.push(tube([V(Math.sin(a) * 0.1, -0.03, Math.cos(a) * 0.1), V(Math.sin(a) * (0.12 + l * 0.4), -0.045, Math.cos(a) * (0.12 + l * 0.4)), V(Math.sin(b) * (0.12 + l), -0.05, Math.cos(b) * (0.12 + l))], [0.007, 0.005, 0.001], 4)); }
+  return merge(out);
+}
+
+
+/* ============================================================================
+   THE ONE IN THE TREE: only the feet show until the light goes up
+   ========================================================================== */
+const sitter = { group: new THREE.Group(), show: 0, lit: 0, home: null, hide: 0, shins: [] };
+{
+  const g = sitter.group, M2 = sitter.mats = {
+    skin: new THREE.MeshStandardMaterial({ color: '#3f464a', roughness: 0.7, emissive: '#8fa0b8', emissiveIntensity: 0.05, normalMap: normalOf(boneTex, 0.6) }),
+    cloth: new THREE.MeshStandardMaterial({ color: '#75736c', roughness: 0.95, transparent: true, side: THREE.DoubleSide }), hair: new THREE.MeshPhongMaterial({ color: '#08080a', specular: '#060606', shininess: 30, transparent: true }), face: faceMaterial('dry')
+  };
+  const fold = geo => { const p = geo.attributes.position; for (let i = 0; i < p.count; i++) { const a = Math.atan2(p.getX(i), p.getZ(i)), k = 1 + Math.sin(a * 11 + p.getY(i) * 6) * 0.05; p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k); } geo.computeVertexNormals(); return geo; };
+  const torso = fold(new THREE.LatheGeometry(new THREE.SplineCurve([[0.17, -0.08], [0.16, 0.08], [0.125, 0.24], [0.15, 0.42], [0.13, 0.53], [0.04, 0.58]].map(q => new THREE.Vector2(...q))).getPoints(18), 40).scale(1.05, 1, 0.8));
+  const lap = [-1, 1].map(s => tube([V(s * 0.08, 0.04, -0.02), V(s * 0.095, 0.075, 0.2), V(s * 0.1, 0.045, 0.4), V(s * 0.1, -0.07, 0.455), V(s * 0.105, -0.24, 0.46)], [0.125, 0.115, 0.108, 0.112, 0.135], 16)).concat(tube([V(0, 0.03, 0), V(0, 0.06, 0.2), V(0, 0.03, 0.4), V(0, -0.09, 0.45), V(0, -0.27, 0.45)], [0.12, 0.115, 0.108, 0.115, 0.13], 14)).map(g => { const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const k = Math.sin(p.getX(i) * 95 + p.getZ(i) * 20) * 0.006; p.setY(i, p.getY(i) + k); p.setZ(i, p.getZ(i) + k); } g.computeVertexNormals(); return g; }), arms = [-1, 1].map(s => tube([V(s * 0.15, 0.5, 0), V(s * 0.215, 0.3, -0.02), V(s * 0.245, 0.04, 0.06)], [0.05, 0.043, 0.048], 9));
+  g.add(new THREE.Mesh(merge([torso, ...lap, ...arms]), M2.cloth), new THREE.Mesh(merge([-1, 1].flatMap(s => [0, 1, 2, 3].map(f => tube([V(s * 0.245, 0.05, 0.05), V(s * 0.25 + (f - 1.5) * 0.018, 0.0, 0.1), V(s * 0.25 + (f - 1.5) * 0.02, -0.07, 0.11)], [0.013, 0.01, 0.005], 6)))), M2.skin));
+  for (const s of [-1, 1]) {
+    const shin = new THREE.Group(); shin.position.set(s * 0.1, -0.08, 0.46);
+    // In the old stories such feet point backwards.
+    shin.add(new THREE.Mesh(merge([tube([V(0, 0, 0), V(0, -0.16, -0.012), V(0, -0.34, 0), V(0, -0.47, 0)], [0.05, 0.053, 0.036, 0.034], 12), put(new THREE.CapsuleGeometry(0.036, 0.11, 5, 10).rotateX(Math.PI / 2), 0, -0.5, -0.062, -0.3, 0, 0, 1, 0.75, 1), ...[0, 1, 2, 3, 4].map(i => put(new THREE.CapsuleGeometry(0.009, 0.026, 3, 6).rotateX(Math.PI / 2), (i - 2) * 0.014, -0.545 + Math.abs(i - 1) * 0.001, -0.15 + i * 0.004, -0.4))]), M2.skin)); g.add(shin); sitter.shins.push(shin);
+  }
+  const head = sitter.head = new THREE.Group(); head.position.set(0, 0.7, 0.01); head.add(new THREE.Mesh(headGeo(), M2.face), new THREE.Mesh(hairGeo(0.72), M2.hair), new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.045, 0.16, 10).translate(0, -0.13, -0.01), M2.cloth)); g.add(head);
+  g.traverse(o => { if (o.isMesh) o.castShadow = false; }); g.visible = false; g.scale.setScalar(1.08); scene.add(g);
+}
+function moveSitter(dt) {
+  const s = sitter, t = TIME.value; s.hide -= dt;
+  const near = perches.filter(p => p !== s.last || s.hide < -30).map(p => ({ p, d: Math.hypot(p.x - me.x, p.z - me.z) })).sort((a, b) => a.d - b.d)[0];
+  if (s.hide <= 0 && near && near.d < 38 && s.home !== near.p && (!s.home || distanceTo(s.home) > 24)) { s.home = near.p; s.show = s.lit = 0; s.told = false; }
+  const h = s.home; s.group.visible = Boolean(h) && s.hide <= 0; if (!s.group.visible) return;
+  const d = distanceTo(h), up = beamOn(h.x, h.y + 0.55, h.z, BEAM * 0.55, 26); s.show = damp(s.show, up ? 1 : 0, up ? 3 : 1.6, dt); if (up) s.lit += dt;
+  s.group.position.set(h.x, h.y, h.z); s.group.rotation.y = h.yaw;
+  s.shins[0].rotation.x = 0.1 + Math.sin(t * 1.7) * 0.34; s.shins[1].rotation.x = 0.1 + Math.sin(t * 1.7 + 2.2) * 0.34;
+  for (const m of [s.mats.cloth, s.mats.hair, s.mats.face]) m.opacity = 0.05 + s.show * 0.95; s.mats.face.emissiveIntensity = 0.02 + s.show * 0.05;
+  const yaw = clamp(wrapAngle(Math.atan2(me.x - h.x, me.z - h.z) - h.yaw), -1.5, 1.5); s.head.rotation.set(0.25 + s.show * 0.42, yaw * s.show, 0.12 + s.show * 0.45 * Math.sin(t * 0.7), 'YXZ');
+  fear.feel(0.16 * smooth(14, 4, d) + s.show * 0.5); if (s.show > 0.45 && !s.told) { s.told = true; playGiggle(panOf(h)); fear.jump(0.8); }
+  if (s.lit > 4.5) { s.last = h; s.home = null; s.hide = 14; s.lit = 0; torch.disturb(0.9); playWhisper(panOf(h), 1.5); }
+}
+
+
+/* ============================================================================
+   THE ONE IN THE POND
+   ========================================================================== */
+const drowned = { group: new THREE.Group(), up: 0, state: 'under', wait: 3, x: POND.x, z: POND.z, lit: 0 };
+{
+  const hair = new THREE.MeshPhongMaterial({ color: '#07080a', specular: '#050607', shininess: 38 }); drowned.group.scale.setScalar(1.45); drowned.group.add(new THREE.Mesh(headGeo(0.12), faceMaterial('wet')), new THREE.Mesh(hairGeo(0.35, { count: 170, wet: 190 }).scale(1.13, 1.13, 1.13), hair)); drowned.group.visible = false; scene.add(drowned.group);
+}
+function movePondGhost(dt) {
+  const p = drowned, d = distanceTo(POND); p.wait -= dt;
+  const off = Math.abs(wrapAngle(Math.atan2(-(p.x - me.x), -(p.z - me.z)) - cam.yaw)), watching = d < 27 && off < 0.75, lit = p.up > 0.5 && beamOn(p.x, WATER + 0.05, p.z, 0.24, 30);
+  if (p.state === 'under' && p.wait <= 0 && watching) { p.state = 'rising'; const a = Math.random() * 6.28, r = Math.random() * 1.8; p.x = POND.x + Math.cos(a) * r; p.z = POND.z - 0.8 + Math.sin(a) * r; p.lit = 0; playSplash(panOf(p)); }
+  if (p.state === 'rising') {
+    p.up = Math.min(1, p.up + dt * 0.24); if (lit) p.lit += dt; if (p.up > 0.8) { fear.feel(0.55 * smooth(24, 7, d)); if (!p.told) { p.told = true; fear.jump(0.5); playWhisper(panOf(p), 1.2); } }
+    // It stares into the light for a moment before it goes down.
+    if (p.lit > 1.4 || d > 32) { p.state = 'sinking'; playSplash(panOf(p)); }
+  } else if (p.state === 'sinking') { p.up -= dt * 0.3; if (p.up <= 0) { p.up = 0; p.state = 'under'; p.told = false; p.wait = 9 + Math.random() * 12; } }
+  p.group.visible = p.up > 0; const e = smooth(0, 1, p.up); p.group.position.set(p.x, WATER - 0.4 + e * 0.47 + Math.sin(TIME.value * 0.9) * 0.008, p.z); p.group.rotation.y = Math.atan2(me.x - p.x, me.z - p.z); HEAD.value.set(p.x, p.z, p.state === 'under' ? damp(HEAD.value.z, 0, 1, dt) : Math.min(1, p.up * 2));
+}
+
+
+/* ============================================================================
+   THE STATUE: it only moves while you are not looking
+   ========================================================================== */
+const statue = { group: new THREE.Group(), x: STATUE.x, z: STATUE.z, awake: false, close: 0, rest: 0, moved: 0 };
+{
+  const robe = new THREE.LatheGeometry(new THREE.SplineCurve([[0.36, 0], [0.33, 0.12], [0.27, 0.5], [0.215, 0.92], [0.175, 1.08], [0.2, 1.3], [0.205, 1.42], [0.09, 1.52], [0.06, 1.6]].map(q => new THREE.Vector2(...q))).getPoints(46), 64), p = robe.attributes.position;
+  for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), a = Math.atan2(x, z), low = 1 - smooth(0.2, 1.15, y), k = 1 + (Math.sin(a * 10 + Math.sin(y * 4) * 0.8) * 0.08 + Math.sin(a * 23 + 1) * 0.025) * low + Math.sin(a * 6 + y * 14) * 0.012; p.setX(i, x * k); p.setZ(i, z * k * 0.8); } robe.computeVertexNormals();
+  const wingShape = outline([[0, 0], [0.12, 0.34], [0.34, 0.62], [0.6, 0.7], [0.72, 0.6], [0.7, 0.42], [0.64, 0.46], [0.66, 0.2], [0.57, 0.26], [0.57, -0.06], [0.48, 0.02], [0.46, -0.3], [0.37, -0.18], [0.32, -0.52], [0.25, -0.34], [0.17, -0.66], [0.1, -0.36], [0.02, -0.5]]);
+  const feathers = s => [extrude(wingShape, 0.07), ...Array.from({ length: 7 }, (_, i) => tube([V(0.08 + i * 0.075, 0.24 + i * 0.05, 0.05), V(0.1 + i * 0.08, 0 + i * 0.04, 0.06), V(0.08 + i * 0.086, -0.34 + i * 0.07, 0.045)], [0.026, 0.03, 0.006], 6))].map(g => { g.applyMatrix4(new THREE.Matrix4().makeScale(s, 1, 1)); if (s < 0) { const q = g.index ? g.toNonIndexed() : g; for (const n of ['position', 'normal', 'uv']) { const a = q.attributes[n], w = a.itemSize; for (let i = 0; i < a.count; i += 3) for (let k = 0; k < w; k++) { const v = a.array[i * w + k]; a.array[i * w + k] = a.array[(i + 2) * w + k]; a.array[(i + 2) * w + k] = v; } } g = q; } return put(g, s * 0.06, 1.22, -0.17, 0, s * 0.5, 0); });
+  const hair = Array.from({ length: 26 }, (_, i) => { const a = 0.75 + i / 25 * (Math.PI * 2 - 1.5), s = Math.sin(a), c = Math.cos(a); return tube([V(s * 0.05, 1.865, c * 0.05), V(s * 0.108, 1.78, c * 0.108), V(s * 0.12, 1.62, c * 0.11 - 0.01), V(s * 0.12, 1.5, c * 0.1 - 0.02)], [0.02, 0.028, 0.026, 0.01], 6); });
+  const base = [robe, put(new THREE.SphereGeometry(0.1, 20, 16), 0, 1.74, 0.005, 0, 0, 0, 0.88, 1.2, 0.98), ...hair, ...feathers(1), ...feathers(-1)];
+  const hand = (w, dir, spread) => [-1.5, -0.5, 0.5, 1.5].map(f => tube([w, w.clone().add(V(f * spread, 0, 0)).addScaledVector(dir, 0.07), w.clone().add(V(f * spread * 1.6, -0.01, 0)).addScaledVector(dir, 0.145)], [0.017, 0.012, 0.004], 6));
+  const arms = pose => [-1, 1].flatMap(s => pose === 'weep' ? [tube([V(s * 0.19, 1.42, 0), V(s * 0.25, 1.2, 0.09), V(s * 0.15, 1.42, 0.16), V(s * 0.05, 1.66, 0.125)], [0.065, 0.062, 0.045, 0.03], 10), ...hand(V(s * 0.045, 1.67, 0.122), V(0, 1, -0.1), 0.014)] : [tube([V(s * 0.19, 1.42, 0), V(s * 0.27, 1.3, 0.2), V(s * 0.21, 1.42, 0.48)], [0.065, 0.055, 0.03], 10), ...hand(V(s * 0.21, 1.42, 0.48), V(0, 0.12, 1), 0.02)]);
+  const mat = M.stone.clone(); mat.onBeforeCompile = M.stone.onBeforeCompile; mat.color.set('#8f9298');
+  statue.poses = ['weep', 'reach'].map(k => { const m = new THREE.Mesh(boxUV(merge([...base.map(g => g.clone()), ...arms(k)]), 0.9), mat); m.castShadow = m.receiveShadow = true; statue.group.add(m); return m; });
+  const dark = new THREE.Mesh(merge([...[-1, 1].map(s => put(new THREE.SphereGeometry(0.02, 8, 6), s * 0.035, 1.765, 0.088, 0, 0, 0, 1.1, 0.8, 0.6)), put(new THREE.SphereGeometry(0.03, 10, 8), 0, 1.672, 0.08, 0, 0, 0, 0.75, 1.25, 0.6), ...[-1, 0, 1].map(i => put(new THREE.ConeGeometry(0.004, 0.02, 4), i * 0.011, 1.7, 0.099, Math.PI))]), hollow); statue.poses[1].add(dark); scene.add(statue.group);
+  const plinthMesh = new THREE.Mesh(boxUV(merge([box(1.1, 0.7, 1.1, 0, 0.15, 0), box(1.24, 0.12, 1.24, 0, 0.5, 0), box(1.3, 0.2, 1.3, 0, 0.02, 0)]), 1.1), M.stone); plinthMesh.position.set(STATUE.x, groundHeight(STATUE.x, STATUE.z), STATUE.z); plinthMesh.castShadow = plinthMesh.receiveShadow = true; scene.add(plinthMesh); statue.y = plinthMesh.position.y + 0.56;
+}
+function moveStatue(dt) {
+  const s = statue, d = distanceTo(s), y = s.awake ? groundHeight(s.x, s.z) : s.y, seen = d < 34 && inView(s.x, y + 1, s.z); s.rest -= dt; let scraping = 0;
+  if (!s.awake) { if (d < 15) s.met = true; if (s.met && !seen && d > 5) { s.awake = true; const a = Math.atan2(me.x - s.x, me.z - s.z); s.x += Math.sin(a); s.z += Math.cos(a); } }
+  else if (!seen && s.rest <= 0) {
+    if (s.close > 2.5 || d > 44) {
+      // It has had its moment. Next time it comes from somewhere else.
+      for (let i = 0; i < 20; i++) { const a = cam.yaw + Math.PI + (Math.random() - 0.5) * 1.6, r = 20 + Math.random() * 7, x = me.x - Math.sin(a) * r, z = me.z - Math.cos(a) * r; if (freeSpot(x, z, 0.6)) { Object.assign(s, { x, z, rest: 12 + Math.random() * 14, close: 0, moved: 0 }); break; } }
+    } else if (d > 1.9) { const v = Math.min(d - 1.85, (d > 12 ? 3.3 : 1.9) * dt), ox = s.x, oz = s.z; s.x += (me.x - s.x) / d * v; s.z += (me.z - s.z) / d * v; if (d > 2.4) resolve(s, 0.36, true); s.moved += Math.hypot(s.x - ox, s.z - oz); scraping = smooth(20, 3, d); }
+    s.yaw = Math.atan2(me.x - s.x, me.z - s.z); s.near = d < 9;
+  }
+  if (seen && s.awake) { if (s.moved > 1.5 && d < 7.5) { playSting(); fear.jump(1); torch.disturb(0.35); } s.moved = 0; if (d < 4) s.close += dt; fear.feel(0.75 * smooth(13, 2.5, d)); }
+  s.group.visible = d < 48; s.group.position.set(s.x, s.awake ? groundHeight(s.x, s.z) - 0.02 : s.y, s.z); s.group.rotation.y = s.yaw ?? STATUE.yaw; s.poses[0].visible = !s.near; s.poses[1].visible = Boolean(s.near); updateStoneScrape(scraping, panOf(s));
+}
+
+function moveTheDead(dt) {
+  fear.want = 0; moveSkeletons(dt); haunt(dt); moveGhosts(dt); moveSitter(dt); movePondGhost(dt); moveStatue(dt);
+  fear.now = damp(fear.now, fear.want, fear.want > fear.now ? 2.5 : 0.35, dt);
 }
 
 
@@ -805,6 +1213,7 @@ addEventListener('keydown', e => {
   if (!playing) return;
   if (MOVES[e.code]) { keys.add(MOVES[e.code]); e.preventDefault(); }
   else if (e.code === 'KeyF' && !e.repeat) torch.toggle();
+  else if (e.code === 'KeyM' && !e.repeat) toggleSound();
   else if (e.code === 'Escape' && dragLook) pause();
 });
 addEventListener('keyup', e => { if (MOVES[e.code]) keys.delete(MOVES[e.code]); });
@@ -846,7 +1255,7 @@ $('menu').addEventListener('click', requestPlay);
    ========================================================================== */
 const me = { x: 0, z: 139, y: 0, vx: 0, vz: 0, heading: 0, phase: 0, step: 0, stamina: 100, spent: false, rest: 0, stride: 0, breath: 0 };
 me.y = floorHeight(me.x, me.z);
-const cam = { dist: 3.2, bob: 0, fov: 60 }; let snapCamera = false;
+const cam = { yaw: 0, pitch: -0.05, dist: 3.2, bob: 0, fov: 60 }; let snapCamera = false;
 const surfaceAt = (x, z) => onBoards(x, z) ? 'wood' : pathGap(x, z) < 0 ? 'dirt' : 'grass';
 
 function movePlayer(dt) {
@@ -856,7 +1265,7 @@ function movePlayer(dt) {
   else { me.rest -= dt; if (me.rest <= 0) me.stamina = Math.min(100, me.stamina + CONFIG.staminaRegen * dt); if (me.stamina > 30) me.spent = false; }
   me.breath = damp(me.breath, 1 - me.stamina / 100, 2, dt); updateBreathing(me.breath);
 
-  const l = Math.hypot(ix, iz) || 1, s = Math.sin(view.yaw), c = Math.cos(view.yaw), top = moving ? (wantsRun ? CONFIG.run : iz < 0 ? CONFIG.walk * 0.75 : CONFIG.walk) : 0;
+  const l = Math.hypot(ix, iz) || 1, s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), top = moving ? (wantsRun ? CONFIG.run : iz < 0 ? CONFIG.walk * 0.75 : CONFIG.walk) : 0;
   const tx = (ix * c - iz * s) / l * top, tz = (-ix * s - iz * c) / l * top, ease = moving ? 7 : 10;
   me.vx = damp(me.vx, tx, ease, dt); me.vz = damp(me.vz, tz, ease, dt);
   const ox = me.x, oz = me.z; me.x += me.vx * dt; me.z += me.vz * dt; resolve(me, 0.3);
@@ -885,19 +1294,28 @@ function posePlayer(dt, t) {
   J.armR.rotation.set(0.42 + pitch * 0.5 + cos * 0.03 * k, 0.06, 0.07); J.foreR.rotation.x = 1.12 + pitch * 0.45 + r * 0.15 + sin * 0.03 * k;
 }
 
-const pivot = new THREE.Vector3(), back = new THREE.Vector3(), side = new THREE.Vector3(), forward = new THREE.Vector3(), spot = new THREE.Vector3();
+const pivot = new THREE.Vector3(), back = new THREE.Vector3(), side = new THREE.Vector3(), forward = new THREE.Vector3(), spot = new THREE.Vector3(), aim = new THREE.Vector3();
+const sight = new THREE.Vector3();
 function moveCamera(dt) {
-  const cp = Math.cos(view.pitch), sy = Math.sin(view.yaw), cy = Math.cos(view.yaw); forward.set(-sy * cp, Math.sin(view.pitch), -cy * cp); side.set(cy, 0, -sy);
+  // The hand and the light turn at once; the head comes after, and lets the beam wander a little by itself.
+  if (snapCamera) { cam.yaw = view.yaw; cam.pitch = view.pitch; }
+  const past = (gap, free) => Math.sign(gap) * Math.max(0, Math.abs(gap) - free), k = 1 - Math.exp(-6.5 * dt); let dy = wrapAngle(view.yaw - cam.yaw), dp = view.pitch - cam.pitch;
+  cam.yaw += past(dy, 0.15) * k; cam.pitch += past(dp, 0.09) * k; dy = wrapAngle(view.yaw - cam.yaw); dp = view.pitch - cam.pitch; cam.yaw += past(dy, 0.5); cam.pitch += past(dp, 0.3);
+  // Then it settles behind the light, so that the body never hides what you aim at.
+  const settle = 1 - Math.exp(-2.2 * dt); cam.yaw += wrapAngle(view.yaw - cam.yaw) * settle; cam.pitch += (view.pitch - cam.pitch) * settle;
+  sight.set(-Math.sin(view.yaw) * Math.cos(view.pitch), Math.sin(view.pitch), -Math.cos(view.yaw) * Math.cos(view.pitch));
+  const cp = Math.cos(cam.pitch), sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw); forward.set(-sy * cp, Math.sin(cam.pitch), -cy * cp); side.set(cy, 0, -sy);
   if (!reducedMotion) cam.bob = Math.sin(me.phase * 2) * (0.012 + (me.run || 0) * 0.022) * me.stride;
   // Over the right shoulder, as far back as there is room.
-  spot.set(me.x, me.y + 1.56, me.z); let shoulder = 0; for (let i = 1; i <= 5; i++) { const d = i * 0.1; if (solidAt(me.x + side.x * d, spot.y, me.z + side.z * d, 0.12)) break; shoulder = d; }
+  spot.set(me.x, me.y + 1.56, me.z); let shoulder = 0; for (let i = 1; i <= 6; i++) { const d = i * 0.1; if (solidAt(me.x + side.x * d, spot.y, me.z + side.z * d, 0.12)) break; shoulder = d; }
   cam.side = snapCamera ? shoulder : damp(cam.side ?? 0.5, shoulder, shoulder < (cam.side ?? 0.5) ? 18 : 4, dt);
   pivot.copy(spot).addScaledVector(side, cam.side); const want = 2.9 + (me.run || 0) * 0.5; let room = 0.35;
   for (let i = 1; i <= 16; i++) { const d = want * i / 16; back.copy(pivot).addScaledVector(forward, -d); if (solidAt(back.x, back.y, back.z, 0.16)) break; room = Math.max(room, d); }
   cam.dist = snapCamera || room < cam.dist ? room : damp(cam.dist, room, 3.5, dt); snapCamera = false;
   camera.position.copy(pivot).addScaledVector(forward, -cam.dist); camera.position.y += cam.bob;
-  camera.rotation.set(view.pitch, view.yaw, reducedMotion ? 0 : Math.cos(me.phase) * 0.0025 * me.stride, 'YXZ');
-  player.visible = cam.dist > 0.75;
+  camera.rotation.set(cam.pitch, cam.yaw, reducedMotion ? 0 : Math.cos(me.phase) * 0.0025 * me.stride, 'YXZ');
+  player.visible = cam.dist > 0.75; camera.updateMatrixWorld();
+  aim.copy(camera.position).addScaledVector(sight, cam.dist + 13).project(camera); $('dot').style.transform = `translate(${((aim.x + 1) / 2 * innerWidth).toFixed(1)}px,${((1 - aim.y) / 2 * innerHeight).toFixed(1)}px)`;
   const fov = 60 + (me.run || 0) * 6; if (Math.abs(fov - camera.fov) > 0.02) { camera.fov = fov; camera.updateProjectionMatrix(); setPointScale(); }
 }
 
@@ -914,16 +1332,18 @@ const torch = {
     if (this.left > 0) { this.left -= dt; this.tick -= dt; if (this.tick <= 0) { this.tick = 0.03 + Math.random() * 0.1; this.level = Math.random() < 0.45 ? Math.random() * 0.15 : 0.5 + Math.random() * 0.5; } } else this.level = 1;
     this.power = this.on ? this.level * (0.97 + Math.sin(TIME.value * 23) * 0.015) : 0;
     // The eye adapts: something close by does not turn into a white patch.
-    let gap = 8; for (let d = 0.4; d < 8; d += 0.4) { const q = torchLight.position, v = this.dir; if (solidAt(q.x + v.x * d, q.y + v.y * d, q.z + v.z * d, 0)) { gap = d; break; } }
-    this.near = damp(this.near ?? 1, 0.025 + 0.975 * smooth(0.3, 8, gap) ** 2, 6, dt);
-    torchLight.intensity = 1150 * this.power * this.near; coneMat.uniforms.uPower.value = this.power; J.lensMat.color.set('#fff3d2').multiplyScalar(0.05 + this.power);
+    let gap = 9; for (let d = 0.4; d < 9; d += 0.4) { const q = torchLight.position, v = this.dir; if (solidAt(q.x + v.x * d, q.y + v.y * d, q.z + v.z * d, 0)) { gap = d; break; } }
+    // Pale things in the beam count too, so that a face keeps its features.
+    for (const o of [statue, drowned.up > 0.3 ? drowned : null, sitter.group.visible && sitter.show > 0.2 ? sitter.home : null, ...skeletons]) { if (!o) continue; const d = Math.hypot(o.x - me.x, o.z - me.z); if (d < gap && beamOn(o.x, torchLight.position.y + this.dir.y * d, o.z, BEAM * 0.7)) gap = d; }
+    this.near = damp(this.near ?? 1, 0.05 + 0.95 * smooth(0, 9, gap) ** 1.6, 6, dt);
+    torchLight.intensity = 290 * this.power * this.near; coneMat.uniforms.uPower.value = this.power; TORCH.power.value = this.power; J.lensMat.color.set('#fff3d2').multiplyScalar(0.05 + this.power);
   }
 };
-const lens = new THREE.Vector3(), aim = new THREE.Vector3(), wish = new THREE.Vector3();
+const lens = new THREE.Vector3(), wish = new THREE.Vector3();
 function aimTorch(dt, snap) {
-  J.lens.getWorldPosition(lens); wish.copy(camera.position).addScaledVector(forward, cam.dist + 13).sub(lens).normalize();
+  J.lens.getWorldPosition(lens); wish.copy(camera.position).addScaledVector(begun ? sight : forward, cam.dist + 13).sub(lens).normalize();
   // The hand is a little slower than the eye.
-  torch.dir.lerp(wish, snap ? 1 : 1 - Math.exp(-15 * dt)).normalize();
+  torch.dir.lerp(wish, snap ? 1 : 1 - Math.exp(-20 * dt)).normalize(); TORCH.pos.value.copy(lens); TORCH.dir.value.copy(torch.dir);
   torchLight.position.copy(lens).addScaledVector(torch.dir, 0.06); torchLight.target.position.copy(torchLight.position).add(torch.dir); torchLight.target.updateMatrixWorld();
   cone.position.copy(torchLight.position); cone.lookAt(aim.copy(cone.position).sub(torch.dir));
 }
@@ -936,10 +1356,44 @@ function flickerLantern(t, dt) {
 
 
 /* ============================================================================
+   LENS: glow round bright things, film grain, dark corners
+   ========================================================================== */
+const film = { samples: 4 };
+{
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)); quad.frustumCulled = false; film.scene = new THREE.Scene(); film.scene.add(quad); film.quad = quad; film.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const pass = (uniforms, fragmentShader) => new THREE.ShaderMaterial({ uniforms, fragmentShader: 'varying vec2 vUv;' + fragmentShader, vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}', depthTest: false, depthWrite: false });
+  film.bright = pass({ t: { value: null }, px: { value: new THREE.Vector2() } }, 'uniform sampler2D t;uniform vec2 px;void main(){vec3 c=vec3(0.);for(int i=0;i<4;i++){vec2 o=vec2(i==0||i==2?-1.:1.,i<2?-1.:1.)*px;c+=min(texture2D(t,vUv+o).rgb,vec3(12.));}c*=.25;float l=max(c.r,max(c.g,c.b));gl_FragColor=vec4(c*smoothstep(.55,2.2,l),1.);}');
+  film.blur = pass({ t: { value: null }, d: { value: new THREE.Vector2() } }, 'uniform sampler2D t;uniform vec2 d;void main(){vec3 c=texture2D(t,vUv).rgb*.17;c+=(texture2D(t,vUv+d*1.4).rgb+texture2D(t,vUv-d*1.4).rgb)*.155;c+=(texture2D(t,vUv+d*3.3).rgb+texture2D(t,vUv-d*3.3).rgb)*.12;c+=(texture2D(t,vUv+d*5.2).rgb+texture2D(t,vUv-d*5.2).rgb)*.08;c+=(texture2D(t,vUv+d*7.6).rgb+texture2D(t,vUv-d*7.6).rgb)*.06;gl_FragColor=vec4(c,1.);}');
+  film.last = pass({ t: { value: null }, b: { value: null }, uTime: TIME, uFear: { value: 0 } }, `uniform sampler2D t,b;uniform float uTime,uFear;
+    float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+    void main(){ vec2 q=vUv-.5; float r=dot(q,q); vec2 o=q*r*(.006+uFear*.014); vec3 c=vec3(texture2D(t,vUv+o).r,texture2D(t,vUv).g,texture2D(t,vUv-o).b);
+      c+=texture2D(b,vUv).rgb*.6; c*=1.-smoothstep(.12,.62,r)*(.72+uFear*.25);
+      // Night vision: colour drains out of the darkest parts.
+      float l=dot(c,vec3(.2126,.7152,.0722)); c=mix(vec3(l)*vec3(.86,.97,1.16),c,smoothstep(0.,.035,l)*.65+.35);
+      gl_FragColor=vec4(c,1.);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+      gl_FragColor.rgb+=(h(gl_FragCoord.xy+fract(uTime)*61.)-.5)*(.026+uFear*.022); }`);
+  film.size = () => {
+    const w = Math.max(2, Math.floor(innerWidth * pixelRatio)), hh = Math.max(2, Math.floor(innerHeight * pixelRatio)), bw = Math.max(2, w >> 2), bh = Math.max(2, hh >> 2); for (const k of ['main', 'a', 'b']) film[k]?.dispose();
+    film.main = new THREE.WebGLRenderTarget(w, hh, { type: THREE.HalfFloatType, samples: film.samples }); film.a = new THREE.WebGLRenderTarget(bw, bh, { type: THREE.HalfFloatType, depthBuffer: false }); film.b = film.a.clone(); film.bright.uniforms.px.value.set(1 / w, 1 / hh);
+  };
+  const draw = (mat, to) => { quad.material = mat; renderer.setRenderTarget(to); renderer.render(film.scene, film.camera); };
+  film.render = () => {
+    renderer.setRenderTarget(film.main); renderer.render(scene, camera); film.calls = [renderer.info.render.calls, renderer.info.render.triangles];
+    film.bright.uniforms.t.value = film.main.texture; draw(film.bright, film.a);
+    for (const k of [1, 2.6]) { film.blur.uniforms.t.value = film.a.texture; film.blur.uniforms.d.value.set(k / film.a.width, 0); draw(film.blur, film.b); film.blur.uniforms.t.value = film.b.texture; film.blur.uniforms.d.value.set(0, k / film.a.height); draw(film.blur, film.a); }
+    film.last.uniforms.t.value = film.main.texture; film.last.uniforms.b.value = film.a.texture; film.last.uniforms.uFear.value = reducedMotion ? 0 : fear.now; draw(film.last, null);
+  };
+  film.size();
+}
+
+
+/* ============================================================================
    MAIN LOOP
    ========================================================================== */
 function setPointScale() { POINT_SCALE.value = innerHeight * pixelRatio / (2 * Math.tan(camera.fov * Math.PI / 360)); }
-function resize() { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); setPointScale(); }
+function resize() { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); film.size(); setPointScale(); }
 addEventListener('resize', resize); setPointScale();
 
 /** If the picture runs slowly, draw it a little coarser. */
@@ -947,7 +1401,7 @@ let slow = 0, frames = 0;
 function watchSpeed(raw) {
   if (raw > 0.25) return; slow += raw; if (++frames < 90) return;
   const average = slow / frames; slow = frames = 0;
-  if (average > 1 / 42 && pixelRatio > 0.6) { pixelRatio = Math.max(0.6, pixelRatio * 0.82); renderer.setPixelRatio(pixelRatio); setPointScale(); }
+  if (average > 1 / 42) { if (film.samples) film.samples = 0; else if (pixelRatio > 0.6) pixelRatio = Math.max(0.6, pixelRatio * 0.82); else return; renderer.setPixelRatio(pixelRatio); film.size(); setPointScale(); }
 }
 function update(dt) {
   TIME.value += dt; const t = TIME.value;
@@ -956,28 +1410,29 @@ function update(dt) {
   if (begun) moveCamera(dt);
   else { camera.position.set(1.5 + Math.sin(t * 0.12) * 0.35, 1.75, 146.6); camera.lookAt(-0.6, 1.55, 128); forward.set(0, -0.05, -1); cam.dist = 0; }
   player.updateMatrixWorld(true); if (begun) aimTorch(dt, first); else { cam.dist = 7; aimTorch(dt, true); }
-  torch.update(dt); flickerLantern(t, dt); lightCandles(me, t); moveMist(me, dt); if (playing) haunt(dt);
-  updateAmbientNight(dt, Math.hypot(me.x - SHED.x, me.z - SHED.z)); sky.position.copy(camera.position); cullChunks(camera.position.x, camera.position.z);
+  torch.update(dt); flickerLantern(t, dt); lightCandles(me, t); moveMist(me, dt); ME.value.set(me.x, me.z); if (playing) moveTheDead(dt);
+  updateAmbientNight(dt, Math.hypot(me.x - SHED.x, me.z - SHED.z), fear.now); sky.position.copy(camera.position); cullChunks(camera.position.x, camera.position.z);
 }
 let last = performance.now(), lost = false;
 function loop(now) {
   requestAnimationFrame(loop); if (lost) return;
   const raw = (now - last) / 1000; last = now; if (document.hidden) return;
-  watchSpeed(raw); update(clamp(raw, 0, 0.05)); renderer.render(scene, camera);
+  watchSpeed(raw); update(clamp(raw, 0, 0.05)); film.render();
 }
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; if (document.pointerLockElement) document.exitPointerLock(); pause(); $('blurb').textContent = 'The graphics card stopped for a moment. Waiting for it to come back.'; });
 canvas.addEventListener('webglcontextrestored', () => { lost = false; last = performance.now(); $('blurb').textContent = 'The picture is back.'; });
 
 // Prepare every shader before the first frame, so that nothing stutters later.
 update(0.016);
-for (const c of chunks) c.m.visible = true; figure.group.visible = figure.haze.visible = true;
+for (const c of chunks) c.m.visible = true; const hidden = [figure.group, figure.haze, sitter.group, drowned.group, ...ghosts.map(g => g.mesh), ...statue.poses]; for (const o of hidden) o.visible = true;
+renderer.setRenderTarget(film.main);
 try { await Promise.race([renderer.compileAsync(scene, camera), new Promise(r => setTimeout(r, 12000))]); } catch { /* compiled on first use instead */ }
-figure.group.visible = figure.haze.visible = false;
+for (const o of hidden.slice(0, -2)) o.visible = false; statue.poses[1].visible = false; renderer.setRenderTarget(null);
 $('start').disabled = false; $('start').textContent = 'Enter the graveyard';
 last = performance.now(); requestAnimationFrame(loop);
 
 // Open the page with #debug to reach these from the browser console.
-if (location.hash === '#debug') window.game = { THREE, renderer, scene, camera, me, view, torch, figure, keys, cam, update, summon, begin, resolve, chunks, solidAt, SHED, get playing() { return playing; } };
+if (location.hash === '#debug') window.game = { THREE, renderer, scene, camera, me, view, torch, figure, keys, cam, update, summon, begin, resolve, chunks, film, fear, ghosts, sitter, drowned, statue, skeletons, perches, hands, POND, S, pondGap, inView, moveTheDead, beamOn, solidAt, SHED, get playing() { return playing; } };
 </script>
 </body>
 </html>
