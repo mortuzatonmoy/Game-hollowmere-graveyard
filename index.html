@@ -1273,6 +1273,61 @@ function moveSitter(dt) {
 
 
 /* ============================================================================
+   THE WATCHERS: seen only while the flashlight is off, and only now and then.
+   One peers from behind a tree, one squats on a grave. Any light, and nobody was there.
+   ========================================================================== */
+const watchers = [];
+{
+  const make = (kind, body, headAt, tilt) => {
+    const m = { cloth: new THREE.MeshLambertMaterial({ color: '#3a3733', transparent: true, side: THREE.DoubleSide }), hair: new THREE.MeshPhongMaterial({ color: '#08080a', specular: '#0a0a0c', shininess: 20, transparent: true }), face: faceMaterial('dry') };
+    m.face.color.set('#b4b8bc'); m.face.emissiveIntensity = 0.05; const group = new THREE.Group(), head = new THREE.Group(); head.position.copy(headAt); head.rotation.z = tilt; head.add(new THREE.Mesh(headGeo(0.112), m.face), new THREE.Mesh(hairGeo(0.55), m.hair)); group.add(new THREE.Mesh(body, m.cloth), head);
+    const haze = new THREE.Sprite(new THREE.SpriteMaterial({ map: smokeTex, color: '#7f97c0', transparent: true, opacity: 0, fog: false, depthWrite: false })); haze.scale.set(3.6, 3.2, 1); haze.renderOrder = -1; group.visible = haze.visible = false; scene.add(group, haze);
+    watchers.push({ kind, group, head, haze, mats: Object.values(m), tilt, state: 'away', timer: 0, fade: 0, out: 0, stare: 0, x: 0, z: 0 });
+  };
+  const robe = new THREE.LatheGeometry(new THREE.SplineCurve([[0.27, 0], [0.24, 0.3], [0.19, 0.8], [0.18, 1.05], [0.21, 1.26], [0.15, 1.4], [0.05, 1.47]].map(q => new THREE.Vector2(...q))).getPoints(26), 36), p = robe.attributes.position;
+  for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), a = Math.atan2(x, z), k = 1 + Math.sin(a * 9 + y * 3) * 0.06 * smooth(1.2, 0.2, y); p.setX(i, x * k); p.setZ(i, z * k * 0.72); } robe.computeVertexNormals();
+  // A hand holds on to the bark.
+  make('peek', merge([robe, tube([V(0.17, 1.26, 0), V(0.3, 1.12, 0.12), V(0.22, 1.24, 0.3)], [0.055, 0.045, 0.034], 9), ...[-1.5, -0.5, 0.5, 1.5].map(f => tube([V(0.22, 1.24, 0.29), V(0.16, 1.25 + f * 0.028, 0.35), V(0.07, 1.24 + f * 0.036, 0.35)], [0.013, 0.011, 0.004], 5))]), V(0, 1.6, 0.05), -0.3);
+  make('squat', merge([tube([V(0, 0.08, -0.14), V(0, 0.34, -0.17), V(0, 0.58, -0.05), V(0, 0.72, 0.08)], [0.19, 0.2, 0.18, 0.08], 14), ...[-1, 1].flatMap(s => [tube([V(s * 0.09, 0.13, -0.06), V(s * 0.13, 0.34, 0.16), V(s * 0.13, 0.5, 0.29), V(s * 0.125, 0.32, 0.27), V(s * 0.12, 0.03, 0.2)], [0.12, 0.1, 0.085, 0.075, 0.09], 11), tube([V(s * 0.15, 0.6, 0), V(s * 0.25, 0.42, 0.16), V(s * 0.17, 0.4, 0.33), V(-s * 0.03, 0.4, 0.38)], [0.06, 0.048, 0.04, 0.026], 9), tube([V(s * 0.12, 0.03, 0.17), V(s * 0.125, 0.025, 0.33)], [0.045, 0.03], 7)])]), V(0, 0.86, 0.14), 0.12);
+}
+/** Nothing tall stands between you and this place. */
+function openLine(x, z) { const d = Math.hypot(x - me.x, z - me.z); for (let k = 1; k < d - 1.3; k += 0.7) { const px = me.x + (x - me.x) * k / d, pz = me.z + (z - me.z) * k / d; for (const c of nearby(px, pz)) if (c.h > 1.2 && Math.hypot(c.x - px, c.z - pz) < c.r + 0.25) return false; } return !shedBetween(me, { x, z }); }
+function hidingPlace(kind) {
+  const ahead = q => { const d = Math.hypot(q.x - me.x, q.z - me.z), a = Math.abs(wrapAngle(Math.atan2(-(q.x - me.x), -(q.z - me.z)) - cam.yaw)); return d > 7 && d < 18 && a > 0.1 && a < 0.9 && Math.abs(q.x) < 146 && Math.abs(q.z) < 146 && openLine(q.x, q.z); };
+  const list = (kind === 'peek' ? [...treeSpots, ...groves] : [...graves.earth, ...graves.tiled, ...graves.plaster, ...graves.signed]).filter(ahead); return list.length ? list[Math.floor(Math.random() * list.length)] : null;
+}
+function moveWatchers(dt) {
+  for (const w of watchers) {
+    if (torch.on) {
+      // Light: gone at once, and you are left wondering.
+      if (w.state !== 'away' && w.fade > 0.4) { fear.jump(0.45); if (Math.random() < 0.45) playWhisper(panOf(w), 1.2); }
+      w.state = 'away'; w.fade = 0; w.timer = 2.5 + Math.random() * 5; w.group.visible = w.haze.visible = false; continue;
+    }
+    if (w.state === 'away') {
+      w.group.visible = w.haze.visible = false; w.timer -= dt; if (w.timer > 0) continue; w.timer = 9 + Math.random() * 15;
+      if (Math.random() < (w.kind === 'peek' ? 0.4 : 0.62)) continue; const q = hidingPlace(w.kind); if (!q) { w.timer = 2; continue; }
+      Object.assign(w, { state: 'here', home: q, x: q.x, z: q.z, side: Math.random() < 0.5 ? -1 : 1, fade: w.kind === 'peek' ? 1 : 0, out: 0, stare: 0, life: 12 + Math.random() * 14, told: false });
+      w.y = w.kind === 'peek' ? groundHeight(q.x, q.z) : q.y + (graves.tiled.includes(q) ? 0.46 : graves.plaster.includes(q) ? 0.22 : 0.33) * (q.s ?? 1);
+    }
+    const q = w.home, dx = q.x - me.x, dz = q.z - me.z, d = Math.hypot(dx, dz) || 1, off = Math.abs(wrapAngle(Math.atan2(-dx, -dz) - cam.yaw)); w.life -= dt; if (off < 0.16) w.stare += dt;
+    const leave = w.life < 0 || d < 4.2 || d > 24 || w.stare > (w.kind === 'peek' ? 3 : 6); if (leave) w.state = 'going';
+    if (d < 4.2 && !w.told) { w.told = true; playWhisper(panOf(w), 1.6); fear.jump(0.55); }
+    if (w.kind === 'peek') {
+      // Always on the far side of the trunk; first the eyes, then the shoulder.
+      const wide = groves.includes(q) ? 0.78 * q.s : 0.3 * (q.s ?? 1.1); w.out = damp(w.out, w.state === 'going' ? 0 : 1, w.state === 'going' ? 5 : 1.1, dt); const slide = -0.05 + w.out * (wide + 0.12), ux = dx / d, uz = dz / d;
+      w.x = q.x + ux * (wide + 0.22) - uz * slide * w.side; w.z = q.z + uz * (wide + 0.22) + ux * slide * w.side; if (w.state === 'going') w.fade -= dt * 1.6;
+      w.group.rotation.set(0, Math.atan2(me.x - w.x, me.z - w.z), w.side * w.out * -0.13, 'YXZ'); w.group.scale.set(w.side, 1, 1); w.head.rotation.z = -0.38 * w.out + Math.sin(TIME.value * 0.7) * 0.03;
+    } else {
+      w.fade = clamp(w.fade + (w.state === 'going' ? -0.9 : 0.5) * dt, 0, 1); w.turn ??= 0; const face = Math.atan2(me.x - w.x, me.z - w.z); if (w.fade < 0.05) w.body = face + w.side * 0.9; w.group.rotation.set(0, w.body, 0); w.turn = damp(w.turn, clamp(wrapAngle(face - w.body), -1.4, 1.4) * smooth(0.4, 2.5, w.stare + (14 - w.life) * 0.12), 1.6, dt); w.head.rotation.set(0.2 * (1 - w.fade), w.turn, w.tilt + smooth(2, 5, w.stare) * 0.55, 'YXZ');
+    }
+    if (w.fade <= 0 && w.state === 'going') { w.state = 'away'; continue; }
+    w.group.visible = w.haze.visible = true; w.group.position.set(w.x, w.y, w.z); for (const m of w.mats) m.opacity = clamp(w.fade, 0, 1); fear.feel(0.3 * w.fade * smooth(18, 6, d));
+    const cx = w.x - camera.position.x, cz = w.z - camera.position.z, l = Math.hypot(cx, cz) || 1; w.haze.position.set(w.x + cx / l * 0.9, w.y + (w.kind === 'peek' ? 1.2 : 0.6), w.z + cz / l * 0.9); w.haze.material.opacity = 0.16 * w.fade * (w.kind === 'peek' ? w.out : 1);
+  }
+}
+
+
+/* ============================================================================
    THE ONE IN THE POND
    ========================================================================== */
 const drowned = { group: new THREE.Group(), up: 0, state: 'under', wait: 3, x: POND.x, z: POND.z, lit: 0 };
@@ -1327,7 +1382,7 @@ function moveStatue(dt) {
 }
 
 function moveTheDead(dt) {
-  fear.want = 0; moveSkeletons(dt); haunt(dt); moveGhosts(dt); moveSitter(dt); movePondGhost(dt); moveStatue(dt);
+  fear.want = 0; moveSkeletons(dt); haunt(dt); moveGhosts(dt); moveSitter(dt); moveWatchers(dt); movePondGhost(dt); moveStatue(dt);
   fear.now = damp(fear.now, fear.want, fear.want > fear.now ? 2.5 : 0.35, dt);
 }
 
@@ -1539,6 +1594,8 @@ function update(dt) {
   if (begun) moveCamera(dt);
   else { camera.position.set(1.5 + Math.sin(t * 0.12) * 0.35, 1.75, 146.6); camera.lookAt(-0.6, 1.55, 128); forward.set(0, -0.05, -1); cam.dist = 0; }
   player.updateMatrixWorld(true); if (begun) aimTorch(dt, first); else { cam.dist = 7; aimTorch(dt, true); }
+  // Eyes get used to the dark when the light is off.
+  renderer.toneMappingExposure = damp(renderer.toneMappingExposure, torch.on ? 1.15 : 1.8, torch.on ? 9 : 0.8, dt);
   torch.update(dt); flickerLantern(t, dt); lightCandles(me, t); moveMist(me, dt); ME.value.set(me.x, me.z); if (playing) moveTheDead(dt);
   updateAmbientNight(dt, Math.hypot(me.x - SHED.x, me.z - SHED.z), fear.now, Math.hypot(me.x - POND.x, me.z - POND.z)); sky.position.copy(camera.position); cullChunks(camera.position.x, camera.position.z);
 }
@@ -1553,7 +1610,7 @@ canvas.addEventListener('webglcontextrestored', () => { lost = false; last = per
 
 // Prepare every shader before the first frame, so that nothing stutters later.
 update(0.016);
-for (const c of chunks) c.m.visible = true; const hidden = [figure.group, figure.haze, sitter.group, drowned.group, ...ghosts.map(g => g.mesh), ...statue.poses]; for (const o of hidden) o.visible = true;
+for (const c of chunks) c.m.visible = true; const hidden = [figure.group, figure.haze, sitter.group, drowned.group, ...ghosts.map(g => g.mesh), ...watchers.flatMap(w => [w.group, w.haze]), ...statue.poses]; for (const o of hidden) o.visible = true;
 renderer.setRenderTarget(film.main);
 try { await Promise.race([renderer.compileAsync(scene, camera), new Promise(r => setTimeout(r, 12000))]); } catch { /* compiled on first use instead */ }
 for (const o of hidden.slice(0, -2)) o.visible = false; statue.poses[1].visible = false; renderer.setRenderTarget(null);
@@ -1561,7 +1618,7 @@ $('start').disabled = false; $('start').textContent = 'কবরস্থান�
 last = performance.now(); requestAnimationFrame(loop);
 
 // Open the page with #debug to reach these from the browser console.
-if (location.hash === '#debug') window.game = { THREE, renderer, scene, camera, me, view, torch, figure, keys, cam, update, summon, begin, resolve, chunks, film, fear, ghosts, sitter, drowned, statue, skeletons, perches, hands, groves, palms, graves, seats, CRYPTS, POND, S, pondGap, inView, moveTheDead, beamOn, solidAt, SHED, get playing() { return playing; } };
+if (location.hash === '#debug') window.game = { THREE, renderer, scene, camera, me, view, torch, figure, keys, cam, update, summon, begin, resolve, chunks, film, fear, ghosts, watchers, sitter, drowned, statue, skeletons, perches, hands, groves, palms, graves, seats, CRYPTS, POND, S, pondGap, inView, moveTheDead, beamOn, solidAt, SHED, get playing() { return playing; } };
 </script>
 </body>
 </html>
