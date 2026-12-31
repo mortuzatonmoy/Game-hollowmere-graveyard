@@ -1,29 +1,28 @@
-# Hollowmere · 3D Horror Graveyard Walk
+# নিশুতি · গ্রামের কবরস্থানে এক রাত
 
 [এখনই খেলো · Play now](https://mortuzatonmoy.github.io/Game-hollowmere-graveyard/)
 
-A third-person horror walking simulator in one HTML file, built with Three.js r170 (loaded from a CDN, so it needs an internet connection).
+চরকুসুমপুর নামের এক কাল্পনিক গ্রামের কবরস্থানে থার্ড-পারসন ভয়ের গেম। পুরোটা একটা HTML ফাইলে, Three.js r170 দিয়ে বানানো (CDN থেকে আসে, তাই ইন্টারনেট লাগে)।
 
-## Controls
+## কন্ট্রোল
 
-| Key | Action |
+| বোতাম | কাজ |
 |---|---|
-| W A S D | Walk |
-| Shift | Run (uses stamina) |
-| Mouse | Look and aim the flashlight |
-| F | Flashlight on / off |
-| M | Sound on / off |
-| Esc | Pause |
+| W A S D | হাঁটা |
+| Shift | দৌড় (দম ফুরায়) |
+| মাউস | দেখা ও টর্চ তাক করা |
+| F | টর্চ |
+| M | শব্দ |
+| Esc | বিরতি |
 
-## Who is out there
+## কী আছে
 
-- **Skeletons** lean on their stones and turn their heads as you pass; hands push up through fresh graves.
-- **The jinn** follows at a distance and dissolves in the light.
-- **Ghosts** under white cloth drift through the fog.
-- **The pond**, down a side path near the gate: watch the middle of the water.
-- **In the trees:** if you see a pair of feet, point the light up.
-- **The statue** only moves while you are not looking at it.
+- **কবরস্থান:** মাটির কবর, বাঁশের বেড়া, পলেস্তারা ও টাইলসের কবর, বাংলা নামফলক, ধসে যাওয়া কবর, বাঁশঝাড়, বটগাছ, সুপারি, খেজুর, কলা ও কচু গাছ, মাজার, টিনের ঘর, পুকুর ও ঘাট।
+- **কঙ্কাল:** কবরে হেলান দিয়ে বসা, পাশ কাটালে তাকায়; কবরের মাটি ফুঁড়ে হাত বের হয়।
+- **জিন:** দূর থেকে পিছু নেয়, আলোতে মিলিয়ে যায়।
+- **সাদা শাড়ির ভূত:** কুয়াশায় ভেসে চলে।
+- **গাছের ভূত:** ঝুলন্ত পা দেখলে আলো ওপরে তোলো।
+- **পুকুর:** পানির মাঝখানে তাকাও।
+- **কাফন পরা লাশ:** খাটিয়ায় শুয়ে আছে। তুমি না তাকালে উঠে আসে।
 
-## Sound
-
-All sound is made in code, so there are no audio files. To use your own recordings, replace the body of any `play…` function at the top of the script in `index.html`.
+সব শব্দ কোড দিয়ে বানানো। নিজের অডিও দিতে চাইলে `index.html`-এর স্ক্রিপ্টের শুরুর `play…` ফাংশনগুলো বদলাও।
