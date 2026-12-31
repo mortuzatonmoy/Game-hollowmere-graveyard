@@ -11,6 +11,9 @@
   #hud{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity 1.2s}
   body.playing #hud{opacity:1}
   #dot{position:absolute;left:0;top:0;width:4px;height:4px;margin:-2px;border-radius:50%;background:rgba(230,225,205,.45)}
+  #map{position:absolute;inset:0;display:grid;place-items:center;opacity:0;transform:translateY(5vh) rotate(-1.2deg);transition:opacity .25s,transform .3s}
+  #map.show{opacity:.96;transform:rotate(-1.2deg)}
+  #map canvas{position:static;width:min(90vh,94vw);height:min(90vh,94vw);filter:brightness(.8) drop-shadow(0 12px 40px #000)}
   #place{position:absolute;left:0;right:0;top:13%;text-align:center;font-size:clamp(24px,3vw,38px);color:#ddd6c2;opacity:0;transition:opacity 1.4s}
   #place.show{opacity:.9}
   #stamina{position:absolute;left:50%;bottom:36px;width:190px;height:3px;margin-left:-95px;background:rgba(255,255,255,.12);opacity:0;transition:opacity .5s}
@@ -31,14 +34,14 @@
 </style>
 </head>
 <body>
-<div id="hud"><div id="dot"></div><div id="place"></div><div id="stamina"><i></i></div></div>
+<div id="hud"><div id="dot"></div><div id="map"><canvas></canvas></div><div id="place"></div><div id="stamina"><i></i></div></div>
 <div id="menu">
   <h1>নিশুতি</h1>
-  <p id="blurb">চরকুসুমপুর কবরস্থান, রাত আড়াইটা। গেটে শিকল পড়ে গেছে। সোজা গেলে চার রাস্তার মোড়: ডানে পুকুর, বাঁয়ে মাজার, সামনে টিনের ঘর। হেডফোন লাগিয়ে খেলো।</p>
+  <p id="blurb">চরকুসুমপুর কবরস্থান, রাত আড়াইটা। গেটে শিকল পড়ে গেছে। সোজা গেলে চার রাস্তার মোড়: ডানে কাজলা পুকুর, বাঁয়ে পুরোনো মাজার, সামনে কেরামতের টিনের ঘর। পথ ভুলে গেলে M চেপে ম্যাপ দেখো। হেডফোন লাগিয়ে খেলো।</p>
   <button id="start" disabled>লোড হচ্ছে…</button>
   <div id="keys">
     <span><b>W A S D</b>হাঁটো</span><span><b>Shift</b>দৌড়াও</span><span><b>মাউস</b>দেখো, টর্চ তাক করো</span>
-    <span><b>F</b>টর্চ</span><span><b>M</b>শব্দ</span><span><b>Esc</b>বিরতি</span>
+    <span><b>F</b>টর্চ</span><span><b>M</b>ম্যাপ</span><span><b>N</b>শব্দ</span><span><b>Esc</b>বিরতি</span>
   </div>
 </div>
 <div id="error" role="alert"></div>
@@ -155,6 +158,7 @@ function playBabyCry() {
 /** Every frame. loud: 0 to 1. Far away it is dull and full of echo. */
 function updateBabyCry(loud, pan, distance) { if (!S.on) return; const t = S.ctx.currentTime; S.babyOut.gain.setTargetAtTime(loud * 3.6, t, 0.12); S.babyDull.frequency.setTargetAtTime(700 + 6500 * Math.max(0, 1 - distance / 40) ** 1.5, t, 0.2); S.babyPan.pan.setTargetAtTime(clampPan(pan), t, 0.08); S.babyWet.gain.setTargetAtTime(0.35 + Math.min(1, distance / 40) * 1.3, t, 0.2); }
 function hushBaby() { if (!S.on) return; const t = S.ctx.currentTime; S.babyOut.gain.cancelScheduledValues(t); S.babyOut.gain.setTargetAtTime(0, t, 0.02); }
+function playPaper() { for (let i = 0; i < 5; i++) puff({ f: chance(2200, 5200), q: 0.8, v: 0.045, len: chance(0.05, 0.13), at: i * 0.055, attack: 0.02 }); }
 function playBones(pan = 0) { for (let i = 0; i < 6; i++) puff({ f: chance(900, 2100), q: 9, v: chance(0.12, 0.3), len: 0.035, at: i * chance(0.05, 0.1), pan, echo: 0.4 }); }
 function playSplash(pan = 0) { puff({ f: 700, to: 300, q: 0.8, v: 0.1, len: 0.8, attack: 0.15, pan, echo: 0.6 }); for (let i = 0; i < 7; i++) { const f = chance(300, 720); tone({ curve: [[0, f], [0.08, f * 1.7]], v: 0.03, at: chance(0.1, 1.5), attack: 0.01, pan, echo: 0.7 }); } }
 /** The statue drags itself along while nobody is looking. level: 0 to 1. */
@@ -420,8 +424,18 @@ const PATHS = [
   { width: 4.2, line: curve([[-141, 0.5], [-95, -0.5], [-45, 0.4], [0, 0], [45, -0.4], [95, 0.5], [141, -0.5]]) },
   // The way to the jetty, and to the shrine
   { width: 2.6, line: curve([[48, 0], [48, -3], [48, -8]]) }, { width: 2.4, line: curve([[-48, 0], [-48, -3], [-48, -7]]) },
-  { width: 1.6, line: curve([[-2, 72], [-34, 64], [-72, 78], [-108, 60]]) }, { width: 1.6, line: curve([[2, -48], [36, -62], [74, -58], [104, -92]]) }
+  { width: 1.6, line: curve([[-2, 72], [-34, 64], [-72, 78], [-108, 60]]) }, { width: 1.6, line: curve([[2, -48], [36, -62], [74, -58], [104, -92]]) },
+  { width: 1.6, line: curve([[2, 64], [34, 60], [70, 70]]) }, { width: 1.6, line: curve([[-2, -50], [-34, -58], [-62, -74]]) }
 ];
+/** Every part of the graveyard has a name. dx, dy: where the name stands on the map. */
+const PLACES = [
+  { name: 'চার রাস্তার মোড়', x: 0, z: 0, r: 9, dx: 168, dy: 44, big: true }, { name: 'সদর গেট', x: 0, z: H, r: 10, dx: 128, dy: -34, big: true },
+  { name: 'কাজলা পুকুর', x: POND.x, z: POND.z, r: 18, dy: -68, big: true }, { name: 'পুরোনো মাজার', x: CRYPTS[0].x, z: CRYPTS[0].z, r: 11, dy: -66, big: true },
+  { name: 'কেরামতের টিনের ঘর', x: SHED.x, z: SHED.z, r: 11, dy: -56, big: true }, { name: 'খাটিয়াতলা', x: STATUE.x, z: STATUE.z, r: 6, dx: 112, dy: 0 },
+  { name: 'বাঁশবাগান', x: -104, z: 62, r: 20 }, { name: 'বড় বাড়ির কবর', x: 72, z: 72, r: 20 }, { name: 'ধসা কবরের মাঠ', x: 104, z: -92, r: 24 }, { name: 'কলাবাগান', x: -64, z: -76, r: 17 },
+  { name: 'বেওয়ারিশ কবর', x: 120, z: 0, r: 23, dy: -56 }, { name: 'খেজুরতলা', x: -118, z: 0, r: 21, dy: -56 }, { name: 'নতুন কবর', x: 36, z: 112, r: 18 }
+];
+const placeAt = (x, z) => PLACES.find(p => Math.hypot(p.x - x, p.z - z) < p.r), inPlace = (name, x, z) => { const p = PLACES.find(q => q.name === name); return Math.hypot(p.x - x, p.z - z) < p.r + 3; };
 /** Boards by the road. yaw: the way the writing looks. Arrows are as the reader sees them. */
 const SIGNS = [
   { x: 3.3, z: 7.5, yaw: 0, rows: [['up', 'টিনের ঘর'], ['right', 'পুকুর'], ['left', 'মাজার']] },
@@ -429,7 +443,10 @@ const SIGNS = [
   { x: 7.5, z: -3.3, yaw: Math.PI / 2, rows: [['up', 'মাজার'], ['right', 'টিনের ঘর'], ['left', 'গেট']] },
   { x: -7.5, z: 3.3, yaw: -Math.PI / 2, rows: [['up', 'পুকুর'], ['right', 'গেট'], ['left', 'টিনের ঘর']] },
   { x: 3.4, z: 126, yaw: 0, rows: [['up', 'চার রাস্তার মোড়'], ['', 'পুকুর · মাজার · টিনের ঘর']] },
-  { x: 44.4, z: -3.4, yaw: 0, rows: [['up', 'পুকুর ঘাট'], ['', 'সাবধান! গভীর পানি']] }
+  { x: 44.4, z: -3.4, yaw: 0, rows: [['up', 'কাজলা পুকুর'], ['', 'সাবধান! গভীর পানি']] },
+  { x: 3.4, z: 80, yaw: 0, rows: [['left', 'বাঁশবাগান'], ['right', 'বড় বাড়ির কবর']] }, { x: 3.4, z: -41, yaw: 0, rows: [['left', 'কলাবাগান'], ['right', 'ধসা কবরের মাঠ']] },
+  { x: 64, z: 3.4, yaw: -Math.PI / 2, rows: [['up', 'বেওয়ারিশ কবর'], ['', 'নাম ঠিকানা নাই']] }, { x: -64, z: -3.4, yaw: Math.PI / 2, rows: [['up', 'খেজুরতলা'], ['', 'সন্ধ্যার পর যাওয়া নিষেধ']] },
+  { x: 31, z: 117, yaw: -0.5, rows: [['', 'নতুন কবর'], ['', 'মাড়ানো নিষেধ']] }
 ];
 const pathPoints = PATHS.flatMap(p => p.line.getSpacedPoints(Math.round(p.line.getLength() / 1.2)).map(q => ({ x: q.x, z: q.z, w: p.width / 2 })));
 const pathGap = (x, z) => { let best = 1e9; for (const p of pathPoints) { const d = Math.hypot(p.x - x, p.z - z) - p.w; if (d < best) best = d; } return best; };
@@ -562,6 +579,8 @@ const groves = [], palms = [], bananas = [];
   const clear = (x, z, r) => !SIGNS.some(q => Math.hypot(q.x - x, q.z - z) < 4 + r) && Math.abs(x) < 147 && Math.abs(z) < 147 && pondGap(x, z) > 1.6 && Math.hypot(x - SHED.x, z - SHED.z) > 6.5 + r && Math.hypot(x - STATUE.x, z - STATUE.z) > 4 + r && pathGap(x, z) > r && !perchTrees.some(t => Math.hypot(t.x - x, t.z - z) < 3.5 + r) && !CRYPTS.some(c => Math.hypot(c.x - x, c.z - z) < 4.5 + r) && ![...groves, ...palms, ...bananas].some(g => Math.hypot(g.x - x, g.z - z) < r + 1.6) && !(Math.abs(x) < 8 && z > 130);
   const add = (list, n, r, where, s0, s1, block) => { for (let i = 0, tries = 0; i < n && tries < n * 30; tries++) { const [x, z] = where(); if (!clear(x, z, r)) continue; const s = range(s0, s1); list.push({ x, z, ry: rnd() * 6.283, s }); blockRound(x, z, block * s, 6); i++; } };
   const edge = () => { const a = range(-146, 146), b = 146 - rnd() ** 2 * 14; return pick([[a, b], [a, -b], [b, a], [-b, a]]); }, any = () => [range(-145, 145), range(-145, 145)], byPath = (g0, g1) => () => { const p = pick(pathPoints), a = rnd() * 6.283, d = p.w + range(g0, g1); return [p.x + Math.cos(a) * d, p.z + Math.sin(a) * d]; }, byPond = (g0, g1) => () => { const a = rnd() * 6.283, d = pondRadius(a) + range(g0, g1); return [POND.x + Math.cos(a) * d, POND.z + Math.sin(a) * d]; };
+  const around = (name, k = 1) => () => { const p = PLACES.find(q => q.name === name), a = rnd() * 6.283, d = Math.sqrt(rnd()) * p.r * k; return [p.x + Math.cos(a) * d, p.z + Math.sin(a) * d]; };
+  add(groves, 15, 1.8, around('বাঁশবাগান'), 0.95, 1.25, 0.9); add(palms, 17, 1.1, around('খেজুরতলা'), 0.9, 1.25, 0.2); add(bananas, 24, 1, around('কলাবাগান'), 0.9, 1.25, 0.16);
   add(groves, 4, 2.3, byPond(3, 6), 0.9, 1.15, 0.9); add(groves, 26, 2.3, byPath(3, 8), 0.85, 1.2, 0.9); add(groves, 40, 2, edge, 0.9, 1.25, 0.9); add(groves, 24, 2, any, 0.8, 1.2, 0.9);
   add(palms, 5, 1.3, byPond(1.8, 5), 0.9, 1.2, 0.2); add(palms, 24, 1.3, byPath(1.5, 7), 0.8, 1.2, 0.2); add(palms, 50, 1.3, any, 0.8, 1.25, 0.2);
   for (const [x, z] of [[3.9, -1], [4.4, 1.2], [-4.2, -2.4], [-3.8, 0.6], [3.6, -3.4]]) { bananas.push({ x: SHED.x + x, z: SHED.z + z, ry: rnd() * 6, s: range(0.85, 1.15) }); blockRound(SHED.x + x, SHED.z + z, 0.18, 2); }
@@ -617,11 +636,11 @@ const seats = [], hands = [], candleSpots = [], graves = Object.fromEntries(Obje
     if (rnd() < 0.42 || row % 9 === 6) continue;
     const px = x + range(-0.35, 0.35), pz = z + range(-0.5, 0.5);
     if (Math.hypot(px - SHED.x, pz - SHED.z) < 8.5 || pathGap(px, pz) < 1.15 || pathGap(px, pz - 1.1) < 0.7 || pathGap(px, pz + 1.1) < 0.7 || keptClear(px, pz)) continue;
-    const kind = pick(mix), s = range(0.86, 1.08), y = groundHeight(px, pz) - 0.02, it = { x: px, z: pz, y, ry: range(-0.09, 0.09), s, color: tone() };
+    const zone = placeAt(px, pz)?.name, kind = pick({ 'ধসা কবরের মাঠ': ['pit', 'pit', 'sunk', 'oldBamboo'], 'বড় বাড়ির কবর': ['plaster', 'plaster', 'tiled'], 'বেওয়ারিশ কবর': ['signed', 'signed', 'signed', 'sunk'], 'নতুন কবর': ['earth', 'earth', 'bamboo'] }[zone] || mix), s = range(0.86, 1.08), y = groundHeight(px, pz) - 0.02, it = { x: px, z: pz, y, ry: range(-0.09, 0.09), s, color: tone() };
     if (kind === 'pit') { pits.push(it); for (const d of [-0.6, 0, 0.6]) blockRound(px, pz + d, 0.5, 0.2); if (pathGap(px, pz) < 8 && hands.length < 44) hands.push({ x: px + range(-0.15, 0.15), z: pz + range(-0.5, 0.5), ry: rnd() * 6.283, low: true }); continue; }
     const K = KINDS[kind]; graves[kind].push(it); for (const d of [-0.75, 0, 0.75]) blockRound(px, pz + d, (K.r ?? 0.5) * s, K.h * s);
-    if (K.text) { const e = letters[Math.floor(rnd() * letters.length)]; (e[kind] ??= []).push({ ...it, color: undefined }); }
-    if (['earth', 'signed'].includes(kind) && rnd() < 0.34) stuck.push({ x: px + range(-0.15, 0.15), z: pz - 0.7, y: y + 0.24, ry: rnd() * 6.283, rx: range(-0.5, 0.2), s: range(0.8, 1.2) });
+    if (K.text) { const e = letters[zone === 'বেওয়ারিশ কবর' ? letters.length - 1 : Math.floor(rnd() * (letters.length - 1))]; (e[kind] ??= []).push({ ...it, color: undefined }); }
+    if (['earth', 'signed'].includes(kind) && rnd() < (zone === 'নতুন কবর' ? 0.95 : 0.3)) stuck.push({ x: px + range(-0.15, 0.15), z: pz - 0.7, y: y + 0.24, ry: rnd() * 6.283, rx: range(-0.5, 0.2), s: range(0.8, 1.2) });
     if (kind === 'plaster' && pathGap(px, pz) < 8 && seats.length < 16 && !seats.some(q => Math.hypot(q.x - px, q.z - pz) < 22)) seats.push({ x: px, z: pz + (HEAD_Z - 0.02) * s, ry: it.ry, y: y + 0.17 });
     else if (['earth', 'sunk'].includes(kind) && pathGap(px, pz) < 7 && hands.length < 44 && !hands.some(q => Math.hypot(q.x - px, q.z - pz) < 6)) hands.push({ x: px + range(-0.12, 0.12), z: pz + range(-0.4, 0.4), ry: rnd() * 6.283 });
     if (rnd() < 0.04) candleSpots.push({ x: px + range(-0.3, 0.3), z: pz + 1.55 });
@@ -777,7 +796,7 @@ const bushGeos = Array.from({ length: 2 }, () => { const parts = []; for (let i 
   }
   const tall = [], pts = [0, 1.5, 3, 4.6, 6.2, 7.6].map((y, i) => P(Math.sin(i * 0.8) * 0.12, i ? y : -0.3, Math.cos(i * 0.9) * 0.1)); tall.push(tube(pts, [0.17, 0.12, 0.105, 0.1, 0.095, 0.09], 9), tube([P(pts[5].x, 7.55, pts[5].z), P(pts[5].x, 8.4, pts[5].z)], [0.1, 0.06], 8));
   const crown = (y, n, l, w, x, z) => Array.from({ length: n }, (_, i) => { const a = i * 2.4, e = range(0.1, 1.1), c = Math.cos(a), s = Math.sin(a); return blade([0, 0.2, 0.45, 0.7, 1].map(t => P(x + c * l * t * Math.cos(e * 0.6), y + l * (Math.sin(e) * t * 0.75 - t * t * 0.62), z + s * l * t * Math.cos(e * 0.6))), w, 0.5); });
-  const betel = palms.filter((_, i) => i % 3), date = palms.filter((_, i) => i % 3 === 0); scatter(merge(tall), M.palm, betel); scatter(merge(crown(8.35, 13, 2.3, 0.95, pts[5].x, pts[5].z)), GREEN.frond, betel, { cast: false });
+  const isDate = (q, i) => inPlace('খেজুরতলা', q.x, q.z) || i % 3 === 0, betel = palms.filter((q, i) => !isDate(q, i)), date = palms.filter(isDate); scatter(merge(tall), M.palm, betel); scatter(merge(crown(8.35, 13, 2.3, 0.95, pts[5].x, pts[5].z)), GREEN.frond, betel, { cast: false });
   const stump = [tube([P(0, -0.3, 0), P(0.05, 1.2, 0), P(-0.05, 2.5, 0.05), P(0, 3.6, 0)], [0.24, 0.2, 0.19, 0.17], 10)]; for (let i = 0; i < 60; i++) { const a = i * 2.4, y = 0.3 + i * 0.055; stump.push(box(0.09, 0.13, 0.07, Math.cos(a) * 0.2, y, Math.sin(a) * 0.2, 0.3, -a + 1.57)); } scatter(boxUV(merge(stump), 0.8), M.bark, date); scatter(merge(crown(3.6, 24, 2.2, 0.62, 0, 0)), GREEN.frond, date, { cast: false });
   scatter(merge([tube([P(0, -0.2, 0), P(0.03, 0.8, 0), P(0, 1.7, 0.03), P(0.02, 2.1, 0)], [0.15, 0.12, 0.09, 0.05], 10)]), M.culm, bananas); scatter(merge([...crown(1.95, 8, 1.9, 0.62, 0, 0), blade([P(0.05, 1.7, 0), P(0.25, 1.4, 0.1), P(0.3, 0.7, 0.12)], 0.5, 0.6)]), GREEN.banana, bananas, { cast: false });
 
@@ -1520,7 +1539,8 @@ addEventListener('keydown', e => {
   if (!playing) return;
   if (MOVES[e.code]) { keys.add(MOVES[e.code]); e.preventDefault(); }
   else if (e.code === 'KeyF' && !e.repeat) torch.toggle();
-  else if (e.code === 'KeyM' && !e.repeat) toggleSound();
+  else if (e.code === 'KeyM' && !e.repeat) toggleMap();
+  else if (e.code === 'KeyN' && !e.repeat) toggleSound();
   else if (e.code === 'Escape' && dragLook) pause();
 });
 addEventListener('keyup', e => { if (MOVES[e.code]) keys.delete(MOVES[e.code]); });
@@ -1697,13 +1717,57 @@ const film = { samples: 4 };
 
 
 /* ============================================================================
+   THE MAP: an old sheet drawn by hand, made from the real places (key M)
+   ========================================================================== */
+const chart = { open: false, seen: new Set(), size: 1400 };
+{
+  const N = chart.size, base = chart.base = document.createElement('canvas'); base.width = base.height = N; const g = base.getContext('2d'), pad = 120, k = (N - pad * 2) / (H * 2); chart.at = (x, z) => [pad + (x + H) * k, pad + (z + H) * k]; const at = chart.at, ink = '#2e2013';
+  g.fillStyle = '#b9a375'; g.fillRect(0, 0, N, N); blotches(g, N, 90, ['140,112,68', '206,186,140', '112,84,48'], 40, 260, 0.2); blotches(g, N, 9, ['82,54,28'], 30, 120, 0.3);
+  for (const q of [N / 3, N * 2 / 3]) for (const flip of [0, 1]) { g.strokeStyle = 'rgba(70,48,24,.28)'; g.lineWidth = 3; g.beginPath(); flip ? (g.moveTo(q, 0), g.lineTo(q + 4, N)) : (g.moveTo(0, q), g.lineTo(N, q - 5)); g.stroke(); }
+  const wobble = (pts, close) => { g.beginPath(); pts.forEach(([x, y], i) => { const a = x + range(-1.6, 1.6), b = y + range(-1.6, 1.6); i ? g.lineTo(a, b) : g.moveTo(a, b); }); if (close) g.closePath(); };
+  // Boundary wall
+  const corner = [[-H, -H], [H, -H], [H, H], [4, H], [-4, H], [-H, H]].map(([x, z]) => at(x, z)); g.strokeStyle = ink; g.lineWidth = 6; wobble([corner[4], corner[5], corner[0], corner[1], corner[2], corner[3]]); g.stroke(); g.lineWidth = 2; g.setLineDash([9, 7]); g.strokeRect(pad - 11, pad - 11, N - pad * 2 + 22, N - pad * 2 + 22); g.setLineDash([]);
+  // Graves, trees, bamboo
+  g.fillStyle = 'rgba(58,40,22,.5)'; for (const l of Object.values(graves)) for (const q of l) { const [x, y] = at(q.x, q.z); g.fillRect(x - 1.8, y - 4, 3.6, 8); } g.fillStyle = 'rgba(20,12,6,.8)'; for (const q of pits) { const [x, y] = at(q.x, q.z); g.beginPath(); g.ellipse(x, y, 2.6, 4.6, 0, 0, 7); g.fill(); }
+  g.lineCap = 'round'; g.lineJoin = 'round'; for (const [extra, c] of [[7, ink], [2, '#d6c596']]) for (const p of PATHS) { g.strokeStyle = c; g.lineWidth = Math.max(4, p.width * k) + extra; wobble(p.line.getSpacedPoints(60).filter(q => q.z < H + 4).map(q => at(q.x, q.z))); g.stroke(); }
+  g.strokeStyle = '#4a5a2c'; for (const q of groves) { const [x, y] = at(q.x, q.z); g.lineWidth = 2; for (let i = -2; i <= 2; i++) { g.beginPath(); g.moveTo(x + i * 1.6, y + 7); g.quadraticCurveTo(x + i * 2, y - 2, x + i * 5, y - 11); g.stroke(); } }
+  g.strokeStyle = 'rgba(52,66,34,.85)'; g.lineWidth = 1.8; for (const q of treeSpots) if (Math.abs(q.x) < 147 && Math.abs(q.z) < 147) { const [x, y] = at(q.x, q.z), big = perchTrees.includes(q) ? 13 : 7; g.beginPath(); for (let a = 0; a <= 6.4; a += 0.35) g.lineTo(x + Math.cos(a) * big * (1 + Math.sin(a * 5) * 0.16), y + Math.sin(a) * big * (1 + Math.sin(a * 5) * 0.16)); g.stroke(); }
+  for (const q of palms) { const [x, y] = at(q.x, q.z); g.beginPath(); for (let a = 0; a < 6.2; a += 1.047) { g.moveTo(x, y); g.lineTo(x + Math.cos(a) * 7, y + Math.sin(a) * 7); } g.stroke(); }
+  // The pond, with ripples
+  const bank = Array.from({ length: 50 }, (_, i) => { const a = i / 50 * 6.2832, d = pondRadius(a); return at(POND.x + Math.cos(a) * d, POND.z + Math.sin(a) * d); }); g.fillStyle = '#52696a'; g.strokeStyle = ink; g.lineWidth = 4; wobble(bank, true); g.fill(); g.stroke(); { const [x, y] = at(POND.x, POND.z); g.strokeStyle = 'rgba(214,220,200,.5)'; g.lineWidth = 2; for (let i = -2; i <= 2; i++) { g.beginPath(); for (let u = -22; u <= 22; u += 4) g.lineTo(x + u + i * 2, y + i * 9 + Math.sin(u * 0.4) * 2.4); g.stroke(); } }
+  // Shrine, tin house, gate, bier
+  const [sx, sy] = at(CRYPTS[0].x, CRYPTS[0].z); g.fillStyle = '#d9cda8'; g.strokeStyle = ink; g.lineWidth = 3; g.fillRect(sx - 15, sy - 5, 30, 20); g.strokeRect(sx - 15, sy - 5, 30, 20); g.fillStyle = '#4d7350'; g.beginPath(); g.moveTo(sx - 13, sy - 5); g.bezierCurveTo(sx - 17, sy - 22, sx - 4, sy - 25, sx, sy - 32); g.bezierCurveTo(sx + 4, sy - 25, sx + 17, sy - 22, sx + 13, sy - 5); g.fill(); g.stroke();
+  const [hx, hy] = at(SHED.x, SHED.z); g.fillStyle = '#c2ab78'; g.fillRect(hx - 16, hy - 6, 32, 20); g.strokeRect(hx - 16, hy - 6, 32, 20); g.fillStyle = '#7a6a5c'; g.beginPath(); g.moveTo(hx - 22, hy - 6); g.lineTo(hx - 11, hy - 23); g.lineTo(hx + 11, hy - 23); g.lineTo(hx + 22, hy - 6); g.closePath(); g.fill(); g.stroke();
+  const [gx, gy] = at(0, H); g.fillStyle = '#d9cda8'; for (const s of [-1, 1]) { g.fillRect(gx + s * 18 - 6, gy - 14, 12, 28); g.strokeRect(gx + s * 18 - 6, gy - 14, 12, 28); }
+  const [bx, by] = at(STATUE.x + 1, STATUE.z); g.fillStyle = '#efe8d2'; g.fillRect(bx, by - 8, 8, 17); g.strokeRect(bx, by - 8, 8, 17);
+  // Names
+  const write = (t, x, y, size, c = ink, turn = 0) => { g.save(); g.translate(x, y); g.rotate(turn); g.font = `bold ${size}px ${BANGLA}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; g.strokeStyle = 'rgba(200,180,134,.92)'; g.lineWidth = size * 0.32; g.strokeText(t, 0, 0); g.fillStyle = c; g.fillText(t, 0, 0); g.restore(); };
+  for (const p of PLACES) { const [x, y] = at(p.x, p.z); write(p.name, x + (p.dx || 0), y + (p.dy ?? 46), p.big ? 44 : 38); }
+  write('চরকুসুমপুর কবরস্থান', N / 2, 60, 60); write('পেছনে তাকিও না', N - 260, N - 50, 42, 'rgba(122,20,14,.85)', -0.05);
+  // North, and a scale
+  const cx = N - 190, cy = 210; g.strokeStyle = ink; g.lineWidth = 3; g.beginPath(); g.arc(cx, cy, 36, 0, 7); g.stroke(); g.fillStyle = ink; g.beginPath(); g.moveTo(cx, cy - 52); g.lineTo(cx + 11, cy); g.lineTo(cx - 11, cy); g.fill(); g.beginPath(); g.moveTo(cx, cy + 46); g.lineTo(cx + 11, cy); g.lineTo(cx - 11, cy); g.closePath(); g.stroke(); write('উ', cx, cy - 72, 30);
+  g.lineWidth = 5; g.beginPath(); g.moveTo(150, N - 62); g.lineTo(150 + 50 * k, N - 62); g.stroke(); for (const u of [0, 50]) { g.beginPath(); g.moveTo(150 + u * k, N - 72); g.lineTo(150 + u * k, N - 52); g.stroke(); } write('৫০ মিটার', 150 + 25 * k, N - 30, 32);
+  // Burnt, worn edge
+  g.globalCompositeOperation = 'destination-out'; for (let i = 0; i < 1500; i++) { const e = i % 4, u = rnd() * N, d = rnd() ** 3 * 15 + Math.sin(u * 0.021) * 5 + Math.sin(u * 0.07) * 3, r = range(5, 11), [x, y] = [[u, d - 8], [u, N - d + 8], [d - 8, u], [N - d + 8, u]][e]; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); } g.globalCompositeOperation = 'source-atop'; for (let e = 0; e < 4; e++) { const f = [g.createLinearGradient(0, 0, 0, 70), g.createLinearGradient(0, N, 0, N - 70), g.createLinearGradient(0, 0, 70, 0), g.createLinearGradient(N, 0, N - 70, 0)][e]; f.addColorStop(0, 'rgba(40,22,8,.75)'); f.addColorStop(1, 'rgba(40,22,8,0)'); g.fillStyle = f; g.fillRect(0, 0, N, N); }
+  const sheet = $('map').firstElementChild; sheet.width = sheet.height = N; chart.g = sheet.getContext('2d');
+}
+function toggleMap(on = !chart.open) { chart.open = on; $('map').classList.toggle('show', on); if (on) { drawChart(); playPaper(); } }
+function drawChart() {
+  const { g, size: N, at } = chart; g.clearRect(0, 0, N, N); g.drawImage(chart.base, 0, 0); g.lineWidth = 5; g.lineCap = 'round';
+  // A red stroke under the places where you have been
+  for (const p of PLACES) if (chart.seen.has(p.name)) { const [x, y] = at(p.x, p.z), a = x + (p.dx || 0), b = y + (p.dy ?? 46) + 29; g.strokeStyle = 'rgba(134,26,18,.8)'; g.beginPath(); g.moveTo(a - 70, b + 2); g.quadraticCurveTo(a, b - 4, a + 70, b + 1); g.stroke(); }
+  const [x, y] = at(me.x, me.z), beat = 1 + Math.sin(TIME.value * 4) * 0.12; g.save(); g.translate(x, y); g.strokeStyle = 'rgba(150,20,14,.55)'; g.lineWidth = 4; g.beginPath(); g.arc(0, 0, 27 * beat, 0, 7); g.stroke(); g.rotate(-view.yaw); g.fillStyle = '#a0180f'; g.strokeStyle = '#f1e6c6'; g.lineWidth = 3; g.beginPath(); g.moveTo(0, -20); g.lineTo(13, 14); g.lineTo(0, 7); g.lineTo(-13, 14); g.closePath(); g.stroke(); g.fill(); g.restore();
+}
+
+
+/* ============================================================================
    MAIN LOOP
    ========================================================================== */
-const AREAS = [['চার রাস্তার মোড়', 0, 0, 8], ['পুকুরপাড়', POND.x, POND.z, 18], ['মাজার', CRYPTS[0].x, CRYPTS[0].z, 11], ['টিনের ঘর', SHED.x, SHED.z, 11], ['কবরস্থানের গেট', 0, H, 9]];
-let areaNow = 'কবরস্থানের গেট', areaLeft = 0;
+let areaNow = 'সদর গেট', areaLeft = 0; chart.seen.add(areaNow);
 function nameArea(dt) {
-  areaLeft -= dt; const a = AREAS.find(q => Math.hypot(q[1] - me.x, q[2] - me.z) < q[3])?.[0];
-  if (a && a !== areaNow) { areaNow = a; areaLeft = 3.2; $('place').textContent = a; $('place').classList.add('show'); } else if (areaLeft <= 0) $('place').classList.remove('show');
+  areaLeft -= dt; const a = placeAt(me.x, me.z)?.name;
+  if (a && a !== areaNow) { areaLeft = 3.2; chart.seen.add(a); $('place').textContent = a; $('place').classList.add('show'); } else if (areaLeft <= 0) $('place').classList.remove('show');
+  areaNow = a; if (chart.open) drawChart();
 }
 function setPointScale() { POINT_SCALE.value = innerHeight * pixelRatio / (2 * Math.tan(camera.fov * Math.PI / 360)); }
 function resize() { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); film.size(); setPointScale(); }
@@ -1747,7 +1811,7 @@ $('start').disabled = false; $('start').textContent = 'কবরস্থান�
 last = performance.now(); requestAnimationFrame(loop);
 
 // Open the page with #debug to reach these from the browser console.
-if (location.hash === '#debug') window.game = { THREE, renderer, scene, camera, me, view, torch, figure, keys, cam, update, summon, begin, resolve, chunks, film, fear, ghosts, watchers, passer, passBehind, baby, layCradle, SIGNS, pathGap, sitter, drowned, statue, skeletons, perches, hands, groves, palms, graves, seats, CRYPTS, POND, S, pondGap, inView, moveTheDead, beamOn, solidAt, SHED, get playing() { return playing; } };
+if (location.hash === '#debug') window.game = { THREE, renderer, scene, camera, me, view, torch, figure, keys, cam, update, summon, begin, resolve, chunks, film, fear, ghosts, watchers, passer, passBehind, baby, layCradle, SIGNS, PLACES, chart, toggleMap, bananas, pathGap, sitter, drowned, statue, skeletons, perches, hands, groves, palms, graves, seats, CRYPTS, POND, S, pondGap, inView, moveTheDead, beamOn, solidAt, SHED, get playing() { return playing; } };
 </script>
 </body>
 </html>
