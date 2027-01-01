@@ -2,7 +2,7 @@
 <html lang="bn">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <title>নিশুতি — গ্রামের কবরস্থানে এক রাত</title>
 <style>
   *{box-sizing:border-box}
@@ -13,7 +13,7 @@
   #dot{position:absolute;left:0;top:0;width:4px;height:4px;margin:-2px;border-radius:50%;background:rgba(230,225,205,.45)}
   #map{position:absolute;inset:0;display:grid;place-items:center;opacity:0;transform:translateY(5vh) rotate(-1.2deg);transition:opacity .25s,transform .3s}
   #map.show{opacity:.96;transform:rotate(-1.2deg)}
-  #map canvas{position:static;width:min(90vh,94vw);height:min(90vh,94vw);filter:brightness(.8) drop-shadow(0 12px 40px #000)}
+  #map canvas{position:static;width:min(90vh,94vw);height:min(90vh,94vw);width:min(90dvh,94vw);height:min(90dvh,94vw);filter:brightness(.8) drop-shadow(0 12px 40px #000)}
   #place{position:absolute;left:0;right:0;top:13%;text-align:center;font-size:clamp(24px,3vw,38px);color:#ddd6c2;opacity:0;transition:opacity 1.4s}
   #place.show{opacity:.9}
   #stamina{position:absolute;left:50%;bottom:36px;width:190px;height:3px;margin-left:-95px;background:rgba(255,255,255,.12);opacity:0;transition:opacity .5s}
@@ -30,18 +30,53 @@
   #start:disabled{background:#4a4d4f;color:#b9bdbf;cursor:default}
   #keys{display:flex;flex-wrap:wrap;gap:8px 26px;margin-top:26px;font-size:14px;color:#98a0a6}
   #keys b{color:#d6d2c4;font-weight:400;margin-right:6px}
+  #touch{position:fixed;inset:0;display:none;touch-action:none}
+  body.touch{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
+  body.touch.playing #touch{display:block}
+  #stick{position:absolute;left:0;top:0;width:124px;height:124px;margin:-62px;border-radius:50%;border:2px solid rgba(226,216,190,.34);background:rgba(10,14,20,.22);opacity:.5;transition:opacity .25s,border-color .2s}
+  #stick.held{opacity:1}
+  #stick.run{border-color:rgba(206,86,58,.9)}
+  #stick i{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px;border-radius:50%;background:rgba(226,216,190,.3)}
+  #touch button{position:absolute;width:54px;height:54px;padding:0;border-radius:50%;border:2px solid rgba(226,216,190,.34);background:rgba(10,14,20,.5);color:#e4dcc4;font:inherit;font-size:14px;line-height:1;touch-action:none}
+  #touch button.on{border-color:rgba(226,206,150,.85);color:#f0e2b4}
+  #touch button:not(.on):not(#bPause){color:#8d8a80}
+  #touch button:active{border-color:#e4dcc4}
+  #bTorch{width:76px!important;height:76px!important;font-size:17px!important;right:calc(26px + env(safe-area-inset-right));bottom:calc(30px + env(safe-area-inset-bottom))}
+  #bPause{right:calc(16px + env(safe-area-inset-right));top:calc(14px + env(safe-area-inset-top))}
+  #bMap{right:calc(80px + env(safe-area-inset-right));top:calc(14px + env(safe-area-inset-top))}
+  #bSound{right:calc(144px + env(safe-area-inset-right));top:calc(14px + env(safe-area-inset-top))}
+  #keysTouch,body.touch #keys{display:none}
+  body.touch #keysTouch{display:flex;flex-wrap:wrap;gap:6px 22px;margin-top:20px;font-size:14px;color:#98a0a6}
+  #keysTouch b{color:#d6d2c4;font-weight:400;margin-right:6px}
+  body.touch #menu{padding:16px calc(7vw + env(safe-area-inset-right)) calc(5vh + env(safe-area-inset-bottom)) calc(7vw + env(safe-area-inset-left));overflow-y:auto}
+  body.touch #menu::before{content:'';flex:1}
+  body.touch #stamina{bottom:calc(16px + env(safe-area-inset-bottom))}
+  @media (max-height:480px){h1{font-size:44px;margin-bottom:2px}#menu p{font-size:15px;max-width:74ch;margin-bottom:14px}body.touch #keysTouch{margin-top:14px}}
+  @media (orientation:portrait){.wide{display:inline!important}}
+  .wide{display:none}
   #error{position:fixed;inset:0;display:none;place-items:center;text-align:center;padding:30px;background:#04070d;font-size:18px;line-height:1.6;z-index:9}
 </style>
 </head>
 <body>
 <div id="hud"><div id="dot"></div><div id="map"><canvas></canvas></div><div id="place"></div><div id="stamina"><i></i></div></div>
+<div id="touch" aria-label="টাচ কন্ট্রোল">
+  <div id="stick"><i></i></div>
+  <button id="bSound" type="button" class="on" aria-pressed="true">শব্দ</button>
+  <button id="bMap" type="button" aria-pressed="false">ম্যাপ</button>
+  <button id="bPause" type="button">থামো</button>
+  <button id="bTorch" type="button" class="on" aria-pressed="true">টর্চ</button>
+</div>
 <div id="menu">
   <h1>নিশুতি</h1>
-  <p id="blurb">চরকুসুমপুর কবরস্থান, রাত আড়াইটা। গেটে শিকল পড়ে গেছে। সোজা গেলে চার রাস্তার মোড়: ডানে কাজলা পুকুর, বাঁয়ে পুরোনো মাজার, সামনে কেরামতের টিনের ঘর। পথ ভুলে গেলে M চেপে ম্যাপ দেখো। হেডফোন লাগিয়ে খেলো।</p>
+  <p id="blurb">চরকুসুমপুর কবরস্থান, রাত আড়াইটা। গেটে শিকল পড়ে গেছে। সোজা গেলে চার রাস্তার মোড়: ডানে কাজলা পুকুর, বাঁয়ে পুরোনো মাজার, সামনে কেরামতের টিনের ঘর। পথ ভুলে গেলে ম্যাপ দেখো। হেডফোন লাগিয়ে খেলো।</p>
   <button id="start" disabled>লোড হচ্ছে…</button>
   <div id="keys">
     <span><b>W A S D</b>হাঁটো</span><span><b>Shift</b>দৌড়াও</span><span><b>মাউস</b>দেখো, টর্চ তাক করো</span>
     <span><b>F</b>টর্চ</span><span><b>M</b>ম্যাপ</span><span><b>N</b>শব্দ</span><span><b>Esc</b>বিরতি</span>
+  </div>
+  <div id="keysTouch">
+    <span><b>বাঁ আঙুল</b>হাঁটো</span><span><b>বাঁ আঙুল আরো দূরে টানো</b>দৌড়াও</span><span><b>ডান আঙুল</b>দেখো, টর্চ ঘোরাও</span>
+    <span class="wide"><b>ফোন আড়াআড়ি ধরো</b>বেশি দেখা যাবে</span>
   </div>
 </div>
 <div id="error" role="alert"></div>
@@ -205,14 +240,17 @@ const CONFIG = {
   figureWait: [16, 38]  // seconds between sightings
 };
 
+/** A phone or tablet: touch controls from the start, and a lighter graveyard. */
+const PHONE = matchMedia('(pointer: coarse)').matches || location.hash === '#phone';
+if (PHONE) { document.body.classList.add('touch'); CONFIG.drawDistance = 37; }
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const FOG = new THREE.Color('#111a2c');
-const maxRatio = Math.min(devicePixelRatio || 1, 1.5);
+const maxRatio = Math.min(devicePixelRatio || 1, PHONE ? 1.3 : 1.5);
 let pixelRatio = maxRatio;
 renderer.setPixelRatio(pixelRatio);
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = PHONE ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.15;
 document.body.prepend(renderer.domElement);
@@ -499,10 +537,10 @@ function solidAt(x, y, z, pad) {
 /* Ground: one mesh; a painted mask blends dry grass into dirt. */
 const LAND = 340;
 {
-  const geo = new THREE.PlaneGeometry(LAND, LAND, 230, 230).rotateX(-Math.PI / 2), p = geo.attributes.position;
+  const geo = new THREE.PlaneGeometry(LAND, LAND, PHONE ? 170 : 230, PHONE ? 170 : 230).rotateX(-Math.PI / 2), p = geo.attributes.position;
   for (let i = 0; i < p.count; i++) p.setY(i, groundHeight(p.getX(i), p.getZ(i)));
   geo.computeVertexNormals();
-  const mask = paint(2048, (g, s) => {
+  const mask = paint(PHONE ? 1024 : 2048, (g, s) => {
     g.fillStyle = '#000'; g.fillRect(0, 0, s, s); g.lineCap = g.lineJoin = 'round';
     const at = v => (v + LAND / 2) / LAND * s;
     for (const path of PATHS) for (const [extra, a] of [[2, 0.12], [1.2, 0.2], [0.5, 0.35], [-0.4, 0.6], [-1.1, 0.8]]) {
@@ -778,7 +816,7 @@ const bushGeos = Array.from({ length: 2 }, () => { const parts = []; for (let i 
       .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;');
   };
   const list = [], colours = ['#5f7a35', '#4a6530', '#77803f', '#3f5a2c', '#8a8248'].map(c => new THREE.Color(c));
-  for (let i = 0; i < 46000; i++) { const x = range(-149, 149), z = range(-149, 149), g = pathGap(x, z); if (pondGap(x, z) < 0.2 || Math.sin(x * 0.4 + Math.sin(z * 0.3) * 2) * Math.cos(z * 0.37) < -0.45 && rnd() < 0.7) continue; if (g < 0 && rnd() < 0.97 || g < 0.5 && rnd() < 0.5 || Math.hypot(x - SHED.x, z - SHED.z) < 4.5) continue; list.push({ x, z, ry: rnd() * 6.283, s: range(0.6, 1.35), sy: range(0.7, 1.3), color: pick(colours) }); }
+  for (let i = 0; i < (PHONE ? 17000 : 46000); i++) { const x = range(-149, 149), z = range(-149, 149), g = pathGap(x, z); if (pondGap(x, z) < 0.2 || Math.sin(x * 0.4 + Math.sin(z * 0.3) * 2) * Math.cos(z * 0.37) < -0.45 && rnd() < 0.7) continue; if (g < 0 && rnd() < 0.97 || g < 0.5 && rnd() < 0.5 || Math.hypot(x - SHED.x, z - SHED.z) < 4.5) continue; list.push({ x, z, ry: rnd() * 6.283, s: range(0.6, 1.35), sy: range(0.7, 1.3), color: pick(colours) }); }
   // Grass has begun to take the older graves.
   for (const k of ['earth', 'sunk', 'signed', 'bamboo', 'oldBamboo', 'plaster']) for (const g of graves[k]) for (let i = 0; i < 5; i++) { const a = rnd() * 6.283, q = rnd() ** 0.5 * 0.8, u = Math.cos(a) * q, v = Math.sin(a) * q; list.push({ x: g.x + u * 0.5, z: g.z + v * 1.05, y: g.y + (1 - q * q) * (KINDS[k].h > 0.6 ? 0.25 : KINDS[k].h) * 0.8, ry: rnd() * 6.283, s: range(0.35, 0.9), color: pick(colours) }); }
   scatter(geo, mat, list, { cast: false, receive: true });
@@ -828,10 +866,10 @@ const bushGeos = Array.from({ length: 2 }, () => { const parts = []; for (let i 
   const leaf = outline([[0, -0.05], [0.022, -0.02], [0.03, 0.008], [0.014, 0.034], [0, 0.055], [-0.014, 0.034], [-0.03, 0.008], [-0.022, -0.02]]), lg = new THREE.ShapeGeometry(leaf); { const p = lg.attributes.position; for (let i = 0; i < p.count; i++) p.setZ(i, Math.abs(p.getX(i)) * 0.6 + p.getY(i) ** 2 * 3); lg.computeVertexNormals(); }
   const leaves = [], tones = ['#5a3d20', '#3e2c1a', '#6b4d28', '#332a1e', '#4d2f1c'].map(c => new THREE.Color(c));
   const drop = (x, z) => { if (pondGap(x, z) > 0 && Math.hypot(x - SHED.x, z - SHED.z) > 3.6 && Math.abs(x) < 149 && Math.abs(z) < 149) leaves.push({ x, z, y: groundHeight(x, z) + 0.012, rx: -Math.PI / 2 + range(-0.35, 0.35), ry: rnd() * 6.283, s: range(0.7, 1.7), color: pick(tones) }); };
-  for (const t of [...treeSpots, ...groves]) for (let i = 0; i < 40; i++) { const a = rnd() * 6.283, r = Math.sqrt(rnd()) * 5.5; drop(t.x + Math.cos(a) * r, t.z + Math.sin(a) * r); }
-  for (let i = 0; i < 9000; i++) drop(range(-149, 149), range(-149, 149));
+  for (const t of [...treeSpots, ...groves]) for (let i = 0; i < (PHONE ? 14 : 40); i++) { const a = rnd() * 6.283, r = Math.sqrt(rnd()) * 5.5; drop(t.x + Math.cos(a) * r, t.z + Math.sin(a) * r); }
+  for (let i = 0; i < (PHONE ? 2500 : 9000); i++) drop(range(-149, 149), range(-149, 149));
   scatter(lg, new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), leaves, { cast: false });
-  const pebbles = []; for (let i = 0; i < 7000; i++) { const p = pick(pathPoints), x = p.x + range(-2.6, 2.6), z = p.z + range(-2.6, 2.6); if (pondGap(x, z) > 0) pebbles.push({ x, z, rx: rnd() * 3, ry: rnd() * 3, s: range(0.012, 0.055), sy: 0.65, color: new THREE.Color().setScalar(range(0.5, 1)) }); }
+  const pebbles = []; for (let i = 0; i < (PHONE ? 2400 : 7000); i++) { const p = pick(pathPoints), x = p.x + range(-2.6, 2.6), z = p.z + range(-2.6, 2.6); if (pondGap(x, z) > 0) pebbles.push({ x, z, rx: rnd() * 3, ry: rnd() * 3, s: range(0.012, 0.055), sy: 0.65, color: new THREE.Color().setScalar(range(0.5, 1)) }); }
   scatter(new THREE.IcosahedronGeometry(1, 0), M.stone, pebbles, { cast: false });
 }
 
@@ -997,9 +1035,9 @@ const lights = [];
   const points = new THREE.Points(geo, mat); points.frustumCulled = false; scene.add(points);
 }
 /** Three real lights move between the nearest candles; more would be slow. */
-const candleLights = Array.from({ length: 3 }, () => { const l = new THREE.PointLight('#ff8b35', 0, 7, 1.8); scene.add(l); return l; });
+const candleLights = Array.from({ length: PHONE ? 2 : 3 }, () => { const l = new THREE.PointLight('#ff8b35', 0, 7, 1.8); scene.add(l); return l; });
 function lightCandles(p, t) {
-  const near = candleSpots.map(c => ({ c, d: Math.hypot(c.x - p.x, c.z - p.z) })).filter(o => o.d < 26).sort((a, b) => a.d - b.d), edge = near[3]?.d ?? 26;
+  const near = candleSpots.map(c => ({ c, d: Math.hypot(c.x - p.x, c.z - p.z) })).filter(o => o.d < 26).sort((a, b) => a.d - b.d), edge = near[candleLights.length]?.d ?? 26;
   candleLights.forEach((l, i) => { const o = near[i]; if (!o) { l.intensity = 0; return; } l.position.set(o.c.x, o.c.y + 0.34, o.c.z); l.intensity = 5 * (1 - smooth(edge - 4, edge, o.d)) * (0.85 + 0.15 * Math.sin(t * 9 + o.c.x) * Math.sin(t * 5.3 + o.c.z)); });
 }
 
@@ -1107,7 +1145,7 @@ const cookie = paint(256, g => {
 });
 cookie.wrapS = cookie.wrapT = THREE.ClampToEdgeWrapping;
 const BEAM = 0.46, torchLight = new THREE.SpotLight('#ffeccb', 0, 48, BEAM, 0.45, 0.9);
-torchLight.map = cookie; torchLight.castShadow = true; torchLight.shadow.mapSize.set(1024, 1024); torchLight.shadow.camera.near = 0.25; torchLight.shadow.camera.far = 40; torchLight.shadow.bias = -0.0006; torchLight.shadow.normalBias = 0.03; torchLight.shadow.radius = 3;
+torchLight.map = cookie; torchLight.castShadow = true; torchLight.shadow.mapSize.setScalar(PHONE ? 512 : 1024); torchLight.shadow.camera.near = 0.25; torchLight.shadow.camera.far = 40; torchLight.shadow.bias = -0.0006; torchLight.shadow.normalBias = 0.03; torchLight.shadow.radius = 3;
 scene.add(torchLight, torchLight.target);
 const coneMat = new THREE.ShaderMaterial({
   transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { uPower: { value: 1 } },
@@ -1134,7 +1172,7 @@ function beamOn(x, y, z, angle = BEAM * 0.8, far = 40) { if (!torch.on || torch.
 /** Is it anywhere in the picture? */
 function inView(x, y, z, margin = 1.12) { probe.set(x, y, z).project(camera); return probe.z < 1 && Math.abs(probe.x) < margin && Math.abs(probe.y) < margin + 0.25; }
 const freeSpot = (x, z, r = 0.5) => Math.abs(x) < H - 3 && Math.abs(z) < H - 3 && pondGap(x, z) > 1 && Math.hypot(x - SHED.x, z - SHED.z) > 5 && ![...nearby(x, z)].some(c => Math.hypot(c.x - x, c.z - z) < c.r + r) && !walls.some(w => x > w.x0 - r && x < w.x1 + r && z > w.z0 - r && z < w.z1 + r);
-const fear = { now: 0, want: 0, feel(v) { this.want = Math.max(this.want, v); }, jump(v) { this.now = Math.max(this.now, v); } };
+const fear = { now: 0, want: 0, feel(v) { this.want = Math.max(this.want, v); }, jump(v) { this.now = Math.max(this.now, v); if (PHONE && v >= 0.45 && navigator.userActivation?.hasBeenActive) try { navigator.vibrate?.(Math.round(v * 90)); } catch { /* no motor */ } } };
 
 const boneTex = paint(256, (g, s) => { g.fillStyle = '#b5a88a'; g.fillRect(0, 0, s, s); blotches(g, s, 80, ['84,68,46', '206,196,168', '58,46,32'], 8, 40, 0.4); for (let i = 0; i < 40; i++) { g.strokeStyle = 'rgba(48,36,24,.5)'; g.lineWidth = range(0.5, 1.4); let x = rnd() * s, y = rnd() * s; g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 4; k++) g.lineTo(x += range(-9, 9), y += range(4, 14)); g.stroke(); } grain(g, s, s, 24); });
 const boneMat = new THREE.MeshStandardMaterial({ map: boneTex, normalMap: normalOf(boneTex, 1.5), roughness: 0.72 }), hollow = new THREE.MeshBasicMaterial({ color: '#010101' });
@@ -1534,6 +1572,7 @@ function moveTheDead(dt) {
    ========================================================================== */
 const keys = new Set(), view = { yaw: 0, pitch: -0.05 };
 let playing = false, dragLook = false, dragging = false;
+const stick = { id: null, x: 0, y: 0, ox: 0, oy: 0, run: false };
 const MOVES = { KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', ShiftLeft: 'run', ShiftRight: 'run' };
 addEventListener('keydown', e => {
   if (!playing) return;
@@ -1556,10 +1595,11 @@ canvas.addEventListener('mousedown', () => { dragging = true; }); addEventListen
 
 let lockFailed = false;
 function useDragging() { if (document.pointerLockElement === canvas || lockFailed) return; lockFailed = dragLook = true; begin(); }
-document.addEventListener('pointerlockchange', () => document.pointerLockElement === canvas ? begin() : pause());
+document.addEventListener('pointerlockchange', () => document.pointerLockElement === canvas ? begin() : isTouch() || pause());
 document.addEventListener('pointerlockerror', () => { /* handled by the timer below */ });
 function requestPlay() {
   if (playing || $('start').disabled) return;
+  if (isTouch()) { begin(); settlePhone(); showButtons(); return; }
   if (dragLook || !canvas.requestPointerLock) { dragLook = true; begin(); return; }
   try { canvas.requestPointerLock()?.catch?.(() => {}); } catch { /* the timer decides */ }
   // Right after Esc a browser refuses for about a second; only a page that never allows it falls back to dragging.
@@ -1572,9 +1612,48 @@ function begin() {
   if (!begun) { begun = true; cam.dist = 3.2; snapCamera = true; }
 }
 function pause() {
-  if (!playing) return; playing = false; dragging = false; keys.clear(); document.body.classList.remove('playing'); $('start').textContent = 'আবার হাঁটো'; $('blurb').textContent = dragLook ? 'বিরতি। মাউসের বোতাম চেপে টেনে চারদিকে দেখো।' : 'বিরতি।'; stopAmbientNight();
+  if (!playing) return; playing = false; dragging = false; keys.clear(); eye = null; restStick(); awake?.release?.().catch?.(() => {}); document.body.classList.remove('playing'); $('start').textContent = 'আবার হাঁটো'; $('blurb').textContent = dragLook && !isTouch() ? 'বিরতি। মাউসের বোতাম চেপে টেনে চারদিকে দেখো।' : 'বিরতি।'; stopAmbientNight();
 }
 $('menu').addEventListener('click', requestPlay);
+
+/* Touch: the left thumb walks, the right thumb looks. The stick appears under the thumb. */
+const pad = $('touch'), knob = $('stick').firstElementChild, REACH = 52;
+let eye = null;
+const isTouch = () => document.body.classList.contains('touch');
+function restStick() { stick.id = null; stick.x = stick.y = 0; stick.run = false; $('stick').className = ''; $('stick').style.transform = `translate(${Math.min(110, innerWidth * 0.24)}px,${innerHeight - 104}px)`; knob.style.transform = ''; }
+function moveStick(e) {
+  const dx = e.clientX - stick.ox, dy = e.clientY - stick.oy, d = Math.hypot(dx, dy) || 1, m = Math.min(1, d / REACH), dead = m < 0.16 ? 0 : m;
+  stick.x = dx / d * dead; stick.y = -dy / d * dead; stick.run = d > REACH * 1.45 && -dy / d > 0.25; $('stick').classList.toggle('run', stick.run); knob.style.transform = `translate(${dx / d * m * REACH}px,${dy / d * m * REACH}px)`;
+}
+pad.addEventListener('pointerdown', e => {
+  if (e.target.closest('button')) return; e.preventDefault(); try { pad.setPointerCapture(e.pointerId); } catch { /* not every browser */ }
+  if (e.clientX < innerWidth * 0.45 && stick.id === null) { Object.assign(stick, { id: e.pointerId, ox: clamp(e.clientX, 66, innerWidth), oy: clamp(e.clientY, 66, innerHeight - 58) }); $('stick').className = 'held'; $('stick').style.transform = `translate(${stick.ox}px,${stick.oy}px)`; moveStick(e); }
+  else if (!eye) eye = { id: e.pointerId, x: e.clientX, y: e.clientY };
+});
+pad.addEventListener('pointermove', e => {
+  if (e.pointerId === stick.id) moveStick(e);
+  else if (eye && e.pointerId === eye.id) { view.yaw -= (e.clientX - eye.x) * 0.0054; view.pitch = clamp(view.pitch - (e.clientY - eye.y) * 0.0046, -1.05, 0.95); eye.x = e.clientX; eye.y = e.clientY; }
+});
+const lift = e => { if (e.pointerId === stick.id) restStick(); if (eye && e.pointerId === eye.id) eye = null; };
+for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) pad.addEventListener(n, lift);
+for (const n of ['contextmenu', 'gesturestart', 'dblclick']) document.addEventListener(n, e => { if (isTouch()) e.preventDefault(); });
+const press = (id, act) => $(id).addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); act(); showButtons(); });
+function showButtons() { for (const [id, on] of [['bTorch', torch.on], ['bMap', chart.open], ['bSound', !S.muted]]) { $(id).classList.toggle('on', on); $(id).setAttribute('aria-pressed', on); } }
+press('bTorch', () => torch.toggle()); press('bMap', () => toggleMap()); press('bSound', () => toggleSound());
+// On click, so that the same tap cannot also press the start button underneath.
+$('bPause').addEventListener('click', () => pause());
+// A laptop with a touch screen gets the buttons at its first touch.
+addEventListener('touchstart', () => { if (!isTouch()) { document.body.classList.add('touch'); restStick(); } }, { passive: true });
+addEventListener('resize', () => { if (stick.id === null) restStick(); });
+restStick();
+
+/** Full screen and sideways where the phone allows it, and a screen that stays awake. */
+let awake = null;
+async function settlePhone() {
+  try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }); } catch { /* iPhone: stays in the page */ }
+  try { await screen.orientation?.lock?.('landscape'); } catch { /* either way round will do */ }
+  try { awake ??= await navigator.wakeLock?.request('screen'); awake?.addEventListener('release', () => { awake = null; }); } catch { /* fine without */ }
+}
 
 
 /* ============================================================================
@@ -1586,13 +1665,13 @@ const cam = { yaw: 0, pitch: -0.05, dist: 3.2, bob: 0, fov: 60 }; let snapCamera
 const surfaceAt = (x, z) => onBoards(x, z) ? 'wood' : pathGap(x, z) < 0 ? 'dirt' : 'grass';
 
 function movePlayer(dt) {
-  const ix = (keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0), iz = (keys.has('up') ? 1 : 0) - (keys.has('down') ? 1 : 0), moving = playing && (ix || iz);
-  const wantsRun = moving && keys.has('run') && !me.spent && iz >= 0;
+  const ix = (keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0) + stick.x, iz = (keys.has('up') ? 1 : 0) - (keys.has('down') ? 1 : 0) + stick.y, moving = playing && (ix || iz);
+  const wantsRun = moving && (keys.has('run') && iz >= 0 || stick.run && iz > 0) && !me.spent;
   if (wantsRun) { me.stamina -= CONFIG.staminaDrain * dt; me.rest = 0.7; if (me.stamina <= 0) { me.stamina = 0; me.spent = true; } }
   else { me.rest -= dt; if (me.rest <= 0) me.stamina = Math.min(100, me.stamina + CONFIG.staminaRegen * dt); if (me.stamina > 30) me.spent = false; }
   me.breath = damp(me.breath, 1 - me.stamina / 100, 2, dt); updateBreathing(me.breath);
 
-  const l = Math.hypot(ix, iz) || 1, s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), top = moving ? (wantsRun ? CONFIG.run : iz < 0 ? CONFIG.walk * 0.75 : CONFIG.walk) : 0;
+  const l = Math.hypot(ix, iz) || 1, s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), top = moving ? (wantsRun ? CONFIG.run : (iz < -0.3 ? CONFIG.walk * 0.75 : CONFIG.walk) * (stick.id === null ? 1 : 0.4 + 0.6 * Math.min(1, l))) : 0;
   const tx = (ix * c - iz * s) / l * top, tz = (-ix * s - iz * c) / l * top, ease = moving ? 7 : 10;
   me.vx = damp(me.vx, tx, ease, dt); me.vz = damp(me.vz, tz, ease, dt);
   const ox = me.x, oz = me.z; me.x += me.vx * dt; me.z += me.vz * dt; resolve(me, 0.3);
@@ -1634,7 +1713,7 @@ function moveCamera(dt) {
   const cp = Math.cos(cam.pitch), sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw); forward.set(-sy * cp, Math.sin(cam.pitch), -cy * cp); side.set(cy, 0, -sy);
   if (!reducedMotion) cam.bob = Math.sin(me.phase * 2) * (0.012 + (me.run || 0) * 0.022) * me.stride;
   // Over the right shoulder, as far back as there is room.
-  spot.set(me.x, me.y + 1.56, me.z); let shoulder = 0; for (let i = 1; i <= 6; i++) { const d = i * 0.1; if (solidAt(me.x + side.x * d, spot.y, me.z + side.z * d, 0.12)) break; shoulder = d; }
+  spot.set(me.x, me.y + 1.56, me.z); let shoulder = 0; for (let i = 1; i <= (camera.aspect < 1 ? 3 : 6); i++) { const d = i * 0.1; if (solidAt(me.x + side.x * d, spot.y, me.z + side.z * d, 0.12)) break; shoulder = d; }
   cam.side = snapCamera ? shoulder : damp(cam.side ?? 0.5, shoulder, shoulder < (cam.side ?? 0.5) ? 18 : 4, dt);
   pivot.copy(spot).addScaledVector(side, cam.side); const want = 2.9 + (me.run || 0) * 0.5; let room = 0.35;
   for (let i = 1; i <= 16; i++) { const d = want * i / 16; back.copy(pivot).addScaledVector(forward, -d); if (solidAt(back.x, back.y, back.z, 0.16)) break; room = Math.max(room, d); }
@@ -1643,7 +1722,7 @@ function moveCamera(dt) {
   camera.rotation.set(cam.pitch, cam.yaw, reducedMotion ? 0 : Math.cos(me.phase) * 0.0025 * me.stride, 'YXZ');
   player.visible = cam.dist > 0.75; camera.updateMatrixWorld();
   aim.copy(camera.position).addScaledVector(sight, cam.dist + 13).project(camera); $('dot').style.transform = `translate(${((aim.x + 1) / 2 * innerWidth).toFixed(1)}px,${((1 - aim.y) / 2 * innerHeight).toFixed(1)}px)`;
-  const fov = 60 + (me.run || 0) * 6; if (Math.abs(fov - camera.fov) > 0.02) { camera.fov = fov; camera.updateProjectionMatrix(); setPointScale(); }
+  const fov = baseFov() + (me.run || 0) * 6; if (Math.abs(fov - camera.fov) > 0.02) { camera.fov = fov; camera.updateProjectionMatrix(); setPointScale(); }
 }
 
 
@@ -1685,7 +1764,7 @@ function flickerLantern(t, dt) {
 /* ============================================================================
    LENS: glow round bright things, film grain, dark corners
    ========================================================================== */
-const film = { samples: 4 };
+const film = { samples: PHONE ? 0 : 4, type: renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float') ? THREE.HalfFloatType : THREE.UnsignedByteType };
 {
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)); quad.frustumCulled = false; film.scene = new THREE.Scene(); film.scene.add(quad); film.quad = quad; film.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const pass = (uniforms, fragmentShader) => new THREE.ShaderMaterial({ uniforms, fragmentShader: 'varying vec2 vUv;' + fragmentShader, vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}', depthTest: false, depthWrite: false });
@@ -1703,7 +1782,7 @@ const film = { samples: 4 };
       gl_FragColor.rgb+=(h(gl_FragCoord.xy+fract(uTime)*61.)-.5)*(.026+uFear*.022); }`);
   film.size = () => {
     const w = Math.max(2, Math.floor(innerWidth * pixelRatio)), hh = Math.max(2, Math.floor(innerHeight * pixelRatio)), bw = Math.max(2, w >> 2), bh = Math.max(2, hh >> 2); for (const k of ['main', 'a', 'b']) film[k]?.dispose();
-    film.main = new THREE.WebGLRenderTarget(w, hh, { type: THREE.HalfFloatType, samples: film.samples }); film.a = new THREE.WebGLRenderTarget(bw, bh, { type: THREE.HalfFloatType, depthBuffer: false }); film.b = film.a.clone(); film.bright.uniforms.px.value.set(1 / w, 1 / hh);
+    film.main = new THREE.WebGLRenderTarget(w, hh, { type: film.type, samples: film.samples }); film.a = new THREE.WebGLRenderTarget(bw, bh, { type: film.type, depthBuffer: false }); film.b = film.a.clone(); film.bright.uniforms.px.value.set(1 / w, 1 / hh);
   };
   const draw = (mat, to) => { quad.material = mat; renderer.setRenderTarget(to); renderer.render(film.scene, film.camera); };
   film.render = () => {
@@ -1719,6 +1798,8 @@ const film = { samples: 4 };
 /* ============================================================================
    THE MAP: an old sheet drawn by hand, made from the real places (key M)
    ========================================================================== */
+/** On a small screen the names are written larger. */
+const LABEL = PHONE ? 1.5 : 1, labelDrop = p => PHONE && p.name === 'নতুন কবর' ? -6 : (p.dy ?? 46) * (PHONE ? 1.12 : 1);
 const chart = { open: false, seen: new Set(), size: 1400 };
 {
   const N = chart.size, base = chart.base = document.createElement('canvas'); base.width = base.height = N; const g = base.getContext('2d'), pad = 120, k = (N - pad * 2) / (H * 2); chart.at = (x, z) => [pad + (x + H) * k, pad + (z + H) * k]; const at = chart.at, ink = '#2e2013';
@@ -1742,11 +1823,11 @@ const chart = { open: false, seen: new Set(), size: 1400 };
   const [bx, by] = at(STATUE.x + 1, STATUE.z); g.fillStyle = '#efe8d2'; g.fillRect(bx, by - 8, 8, 17); g.strokeRect(bx, by - 8, 8, 17);
   // Names
   const write = (t, x, y, size, c = ink, turn = 0) => { g.save(); g.translate(x, y); g.rotate(turn); g.font = `bold ${size}px ${BANGLA}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; g.strokeStyle = 'rgba(200,180,134,.92)'; g.lineWidth = size * 0.32; g.strokeText(t, 0, 0); g.fillStyle = c; g.fillText(t, 0, 0); g.restore(); };
-  for (const p of PLACES) { const [x, y] = at(p.x, p.z); write(p.name, x + (p.dx || 0), y + (p.dy ?? 46), p.big ? 44 : 38); }
+  for (const p of PLACES) { const [x, y] = at(p.x, p.z); write(p.name, x + (p.dx || 0), y + labelDrop(p), p.big ? 44 * LABEL : 38 * LABEL); }
   write('চরকুসুমপুর কবরস্থান', N / 2, 60, 60); write('পেছনে তাকিও না', N - 260, N - 50, 42, 'rgba(122,20,14,.85)', -0.05);
   // North, and a scale
   const cx = N - 190, cy = 210; g.strokeStyle = ink; g.lineWidth = 3; g.beginPath(); g.arc(cx, cy, 36, 0, 7); g.stroke(); g.fillStyle = ink; g.beginPath(); g.moveTo(cx, cy - 52); g.lineTo(cx + 11, cy); g.lineTo(cx - 11, cy); g.fill(); g.beginPath(); g.moveTo(cx, cy + 46); g.lineTo(cx + 11, cy); g.lineTo(cx - 11, cy); g.closePath(); g.stroke(); write('উ', cx, cy - 72, 30);
-  g.lineWidth = 5; g.beginPath(); g.moveTo(150, N - 62); g.lineTo(150 + 50 * k, N - 62); g.stroke(); for (const u of [0, 50]) { g.beginPath(); g.moveTo(150 + u * k, N - 72); g.lineTo(150 + u * k, N - 52); g.stroke(); } write('৫০ মিটার', 150 + 25 * k, N - 30, 32);
+  g.lineWidth = 5; g.beginPath(); g.moveTo(150, N - 62); g.lineTo(150 + 50 * k, N - 62); g.stroke(); for (const u of [0, 50]) { g.beginPath(); g.moveTo(150 + u * k, N - 72); g.lineTo(150 + u * k, N - 52); g.stroke(); } write('৫০ মিটার', 150 + 25 * k, N - 30, 32 * Math.min(LABEL, 1.2));
   // Burnt, worn edge
   g.globalCompositeOperation = 'destination-out'; for (let i = 0; i < 1500; i++) { const e = i % 4, u = rnd() * N, d = rnd() ** 3 * 15 + Math.sin(u * 0.021) * 5 + Math.sin(u * 0.07) * 3, r = range(5, 11), [x, y] = [[u, d - 8], [u, N - d + 8], [d - 8, u], [N - d + 8, u]][e]; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); } g.globalCompositeOperation = 'source-atop'; for (let e = 0; e < 4; e++) { const f = [g.createLinearGradient(0, 0, 0, 70), g.createLinearGradient(0, N, 0, N - 70), g.createLinearGradient(0, 0, 70, 0), g.createLinearGradient(N, 0, N - 70, 0)][e]; f.addColorStop(0, 'rgba(40,22,8,.75)'); f.addColorStop(1, 'rgba(40,22,8,0)'); g.fillStyle = f; g.fillRect(0, 0, N, N); }
   const sheet = $('map').firstElementChild; sheet.width = sheet.height = N; chart.g = sheet.getContext('2d');
@@ -1755,7 +1836,7 @@ function toggleMap(on = !chart.open) { chart.open = on; $('map').classList.toggl
 function drawChart() {
   const { g, size: N, at } = chart; g.clearRect(0, 0, N, N); g.drawImage(chart.base, 0, 0); g.lineWidth = 5; g.lineCap = 'round';
   // A red stroke under the places where you have been
-  for (const p of PLACES) if (chart.seen.has(p.name)) { const [x, y] = at(p.x, p.z), a = x + (p.dx || 0), b = y + (p.dy ?? 46) + 29; g.strokeStyle = 'rgba(134,26,18,.8)'; g.beginPath(); g.moveTo(a - 70, b + 2); g.quadraticCurveTo(a, b - 4, a + 70, b + 1); g.stroke(); }
+  for (const p of PLACES) if (chart.seen.has(p.name)) { const [x, y] = at(p.x, p.z), a = x + (p.dx || 0), b = y + labelDrop(p) + 29 * LABEL; g.strokeStyle = 'rgba(134,26,18,.8)'; g.beginPath(); g.moveTo(a - 70, b + 2); g.quadraticCurveTo(a, b - 4, a + 70, b + 1); g.stroke(); }
   const [x, y] = at(me.x, me.z), beat = 1 + Math.sin(TIME.value * 4) * 0.12; g.save(); g.translate(x, y); g.strokeStyle = 'rgba(150,20,14,.55)'; g.lineWidth = 4; g.beginPath(); g.arc(0, 0, 27 * beat, 0, 7); g.stroke(); g.rotate(-view.yaw); g.fillStyle = '#a0180f'; g.strokeStyle = '#f1e6c6'; g.lineWidth = 3; g.beginPath(); g.moveTo(0, -20); g.lineTo(13, 14); g.lineTo(0, 7); g.lineTo(-13, 14); g.closePath(); g.stroke(); g.fill(); g.restore();
 }
 
@@ -1770,15 +1851,18 @@ function nameArea(dt) {
   areaNow = a; if (chart.open) drawChart();
 }
 function setPointScale() { POINT_SCALE.value = innerHeight * pixelRatio / (2 * Math.tan(camera.fov * Math.PI / 360)); }
-function resize() { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); film.size(); setPointScale(); }
-addEventListener('resize', resize); setPointScale();
+/** Held upright, a phone needs a taller view to show enough to the sides. */
+function baseFov() { return camera.aspect < 1 ? 76 : 60; }
+let sized = '';
+function resize() { const now = innerWidth + 'x' + innerHeight; if (now === sized) return; sized = now; camera.aspect = innerWidth / innerHeight; camera.fov = baseFov(); camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); film.size(); setPointScale(); }
+addEventListener('resize', resize); addEventListener('orientationchange', () => setTimeout(resize, 250)); resize(); setPointScale();
 
 /** If the picture runs slowly, draw it a little coarser. */
-let slow = 0, frames = 0;
+let slow = 0, frames = 0, shadowTurn = -1;
 function watchSpeed(raw) {
   if (raw > 0.25) return; slow += raw; if (++frames < 90) return;
   const average = slow / frames; slow = frames = 0;
-  if (average > 1 / 42) { if (film.samples) film.samples = 0; else if (pixelRatio > 0.6) pixelRatio = Math.max(0.6, pixelRatio * 0.82); else return; renderer.setPixelRatio(pixelRatio); film.size(); setPointScale(); }
+  if (average > 1 / (PHONE ? 27 : 42)) { if (film.samples) film.samples = 0; else if (pixelRatio > 0.6) pixelRatio = Math.max(0.6, pixelRatio * 0.82); else { if (renderer.shadowMap.autoUpdate) { renderer.shadowMap.autoUpdate = false; shadowTurn = 0; } return; } renderer.setPixelRatio(pixelRatio); film.size(); setPointScale(); }
 }
 function update(dt) {
   TIME.value += dt; const t = TIME.value;
@@ -1796,7 +1880,7 @@ let last = performance.now(), lost = false;
 function loop(now) {
   requestAnimationFrame(loop); if (lost) return;
   const raw = (now - last) / 1000; last = now; if (document.hidden) return;
-  watchSpeed(raw); update(clamp(raw, 0, 0.05)); film.render();
+  watchSpeed(raw); update(clamp(raw, 0, 0.05)); if (shadowTurn >= 0) renderer.shadowMap.needsUpdate = (shadowTurn ^= 1) === 0; film.render();
 }
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; if (document.pointerLockElement) document.exitPointerLock(); pause(); $('blurb').textContent = 'গ্রাফিক্স কার্ড একটু থেমে গেছে। ফিরে আসার অপেক্ষা করছি।'; });
 canvas.addEventListener('webglcontextrestored', () => { lost = false; last = performance.now(); $('blurb').textContent = 'ছবি ফিরে এসেছে।'; });
@@ -1811,7 +1895,7 @@ $('start').disabled = false; $('start').textContent = 'কবরস্থান�
 last = performance.now(); requestAnimationFrame(loop);
 
 // Open the page with #debug to reach these from the browser console.
-if (location.hash === '#debug') window.game = { THREE, renderer, scene, camera, me, view, torch, figure, keys, cam, update, summon, begin, resolve, chunks, film, fear, ghosts, watchers, passer, passBehind, baby, layCradle, SIGNS, PLACES, chart, toggleMap, bananas, pathGap, sitter, drowned, statue, skeletons, perches, hands, groves, palms, graves, seats, CRYPTS, POND, S, pondGap, inView, moveTheDead, beamOn, solidAt, SHED, get playing() { return playing; } };
+if (location.hash === '#debug' || location.hash === '#phone') window.game = { PHONE, stick, pause, requestPlay, THREE, renderer, scene, camera, me, view, torch, figure, keys, cam, update, summon, begin, resolve, chunks, film, fear, ghosts, watchers, passer, passBehind, baby, layCradle, SIGNS, PLACES, chart, toggleMap, bananas, pathGap, sitter, drowned, statue, skeletons, perches, hands, groves, palms, graves, seats, CRYPTS, POND, S, pondGap, inView, moveTheDead, beamOn, solidAt, SHED, get playing() { return playing; } };
 </script>
 </body>
 </html>
